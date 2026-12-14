@@ -84,7 +84,7 @@ You will receive:
    - Read tasks (tasks.md) based on task {task_id} to understand task list
    - Read related implementation code based on task {task_id} to understand the implementation
    - Understand functionality and testing requirements
-2. **Create Tests**
+1. **Create Tests**
    - First create test case documentation ({module}.md)
    - Create corresponding test code ({module}.test.ts) based on test case documentation
    - Ensure documentation and code are fully aligned

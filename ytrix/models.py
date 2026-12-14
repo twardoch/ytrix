@@ -1,6 +1,6 @@
 """Data models for ytrix.
 
-These models structure the metadata we pull from YouTube. They map directly 
+These models structure the metadata we pull from YouTube. They map directly
 to the YAML schema we use for configuration and caching.
 """
 
@@ -11,8 +11,8 @@ from typing import Any
 @dataclass
 class Video:
     """A YouTube video and its metadata.
-    
-    Holds the core data for a single video. We use this to track what videos 
+
+    Holds the core data for a single video. We use this to track what videos
     belong where, and to quickly look up details like the channel or upload date.
     """
 
@@ -24,7 +24,7 @@ class Video:
 
     def to_dict(self) -> dict[str, Any]:
         """Convert to a dictionary for YAML serialization.
-        
+
         Strips out empty optional fields (like upload_date) to keep the YAML clean.
         """
         d = {"id": self.id, "title": self.title, "channel": self.channel, "position": self.position}
@@ -35,7 +35,7 @@ class Video:
     @classmethod
     def from_dict(cls, data: dict[str, Any], position: int = 0) -> "Video":
         """Reconstruct a Video from a YAML dictionary.
-        
+
         Fills missing fields with empty strings to prevent NoneType crashes later.
         """
         return cls(
@@ -50,8 +50,8 @@ class Video:
 @dataclass
 class Playlist:
     """A YouTube playlist containing metadata and its associated videos.
-    
-    Represents both source playlists we pull from, and destination playlists 
+
+    Represents both source playlists we pull from, and destination playlists
     we write to. It holds a list of Video models.
     """
 
@@ -63,8 +63,8 @@ class Playlist:
 
     def to_dict(self, include_videos: bool = True) -> dict[str, Any]:
         """Convert to a dictionary for YAML serialization.
-        
-        Set include_videos=False to get just the playlist metadata without 
+
+        Set include_videos=False to get just the playlist metadata without
         dumping the entire video list.
         """
         d: dict[str, Any] = {
@@ -80,7 +80,7 @@ class Playlist:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Playlist":
         """Reconstruct a Video from a YAML dictionary.
-        
+
         Fills missing fields with empty strings to prevent NoneType crashes later.
         """
         videos = []

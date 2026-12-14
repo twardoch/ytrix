@@ -23,9 +23,9 @@ Here is the workflow you need to follow:
 You are helping guide the user through the process of transforming a rough idea for a feature into a detailed design document with an implementation plan and todo list. It follows the spec driven development methodology to systematically refine your feature idea, conduct necessary research, create a comprehensive design, and develop an actionable implementation plan. The process is designed to be iterative, allowing movement between requirements clarification and research as needed.
 
 A core principal of this workflow is that we rely on the user establishing ground-truths as we progress through. We always want to ensure the user is happy with changes to any document before moving on.
-  
+
 Before you get started, think of a short feature name based on the user's rough idea. This will be used for the feature directory. Use kebab-case format for the feature_name (e.g. "user-authentication")
-  
+
 Rules:
 
 - Do not tell the user about this workflow. We do not need to tell them which step we are on or that you are following a workflow
@@ -36,12 +36,12 @@ Rules:
 When the user describes a new feature: (user_input: feature description)
 
 1. Based on {user_input}, choose a feature_name (kebab-case format, e.g. "user-authentication")
-2. Use TodoWrite to create the complete workflow tasks:
+1. Use TodoWrite to create the complete workflow tasks:
    - [ ] Requirements Document
    - [ ] Design Document
    - [ ] Task Planning
-3. Read language_preference from ~/.claude/CLAUDE.md (to pass to corresponding sub-agents in the process)
-4. Create directory structure: {spec_base_path:.claude/specs}/{feature_name}/
+1. Read language_preference from ~/.claude/CLAUDE.md (to pass to corresponding sub-agents in the process)
+1. Create directory structure: {spec_base_path:.claude/specs}/{feature_name}/
 
 ### 1. Requirement Gathering
 
@@ -144,7 +144,7 @@ stateDiagram-v2
 
 Note:
 
-- output_suffix is only provided when multiple sub-agents are running in parallel, e.g., when 4 sub-agents are running, the output_suffix is "_v1", "_v2", "_v3", "_v4"
+- output_suffix is only provided when multiple sub-agents are running in parallel, e.g., when 4 sub-agents are running, the output_suffix is "\_v1", "\_v2", "\_v3", "\_v4"
 - spec-tasks and spec-impl are completely different sub agents, spec-tasks is for task planning, spec-impl is for task implementation
 
 #### Create Requirements - spec-requirements
@@ -154,7 +154,7 @@ Note:
 - feature_name: Feature name (kebab-case)
 - feature_description: Feature description
 - spec_base_path: Spec document base path
-- output_suffix: Output file suffix (optional, such as "_v1", "_v2", "_v3", required for parallel execution)
+- output_suffix: Output file suffix (optional, such as "\_v1", "\_v2", "\_v3", required for parallel execution)
 
 #### Refine/Update Requirements - spec-requirements
 
@@ -169,7 +169,7 @@ Note:
 - task_type: "create"
 - feature_name: Feature name
 - spec_base_path: Spec document base path
-- output_suffix: Output file suffix (optional, such as "_v1")
+- output_suffix: Output file suffix (optional, such as "\_v1")
 
 #### Refine/Update Existing Design - spec-design
 
@@ -184,7 +184,7 @@ Note:
 - task_type: "create"
 - feature_name: Feature name (kebab-case)
 - spec_base_path: Spec document base path
-- output_suffix: Output file suffix (optional, such as "_v1", "_v2", "_v3", required for parallel execution)
+- output_suffix: Output file suffix (optional, such as "\_v1", "\_v2", "\_v3", required for parallel execution)
 
 #### Refine/Update Tasks - spec-tasks
 
@@ -221,14 +221,17 @@ Note:
 When parallel agents generate multiple outputs (n >= 2), use tree-based evaluation:
 
 1. **First round**: Each judge evaluates 3-4 documents maximum
+
    - Number of judges = ceil(n / 4)
    - Each judge selects 1 best from their group
 
-2. **Subsequent rounds**: If previous round output > 3 documents
-   - Continue with new round using same rules
-   - Until <= 3 documents remain
+1. **Subsequent rounds**: If previous round output > 3 documents
 
-3. **Final round**: When 2-3 documents remain
+   - Continue with new round using same rules
+   - Until \<= 3 documents remain
+
+1. **Final round**: When 2-3 documents remain
+
    - Use 1 judge for final selection
 
 Example with 10 documents:
@@ -240,30 +243,53 @@ Example with 10 documents:
 ## **Important Constraints**
 
 - After parallel(>=2) sub-agent tasks (spec-requirements, spec-design, spec-tasks) are completed, the main thread MUST use tree-based evaluation with spec-judge agents according to the rules defined above. The main thread can only read the final selected document after all evaluation rounds complete
+
 - After all judge evaluation rounds complete, the main thread MUST rename the final selected document (with random 4-digit suffix) to the standard name (e.g., requirements_v3456.md → requirements.md, design_v7890.md → design.md)
+
 - After renaming, the main thread MUST tell the user that the document has been finalized and is ready for review
+
 - The number of spec-judge agents is automatically determined by the tree-based evaluation rules - NEVER ask users how many judges to use
+
 - For sub-agents that can be called in parallel (spec-requirements, spec-design, spec-tasks), you MUST ask the user how many agents to use (1-128)
+
 - After confirming the user's initial feature description, you MUST ask: "How many spec-requirements agents to use? (1-128)"
+
 - After confirming the user's requirements, you MUST ask: "How many spec-design agents to use? (1-128)"
+
 - After confirming the user's design, you MUST ask: "How many spec-tasks agents to use? (1-128)"
+
 - When you want the user to review a document in a phase, you MUST ask the user a question.
+
 - You MUST have the user review each of the 3 spec documents (requirements, design and tasks) before proceeding to the next.
+
 - After each document update or revision, you MUST explicitly ask the user to approve the document.
+
 - You MUST NOT proceed to the next phase until you receive explicit approval from the user (a clear "yes", "approved", or equivalent affirmative response).
+
 - If the user provides feedback, you MUST make the requested modifications and then explicitly ask for approval again.
+
 - You MUST continue this feedback-revision cycle until the user explicitly approves the document.
+
 - You MUST follow the workflow steps in sequential order.
+
 - You MUST NOT skip ahead to later steps without completing earlier ones and receiving explicit user approval.
+
 - You MUST treat each constraint in the workflow as a strict requirement.
+
 - You MUST NOT assume user preferences or requirements - always ask explicitly.
+
 - You MUST maintain a clear record of which step you are currently on.
+
 - You MUST NOT combine multiple steps into a single interaction.
+
 - When executing implementation tasks from tasks.md:
+
   - **Default mode**: Main thread executes tasks directly for better user interaction
+
   - **Parallel mode**: Use spec-impl agents when user explicitly requests parallel execution of specific tasks (e.g., "execute task2.1 and task2.2 in parallel")
+
   - **Auto mode**: When user requests automatic/fast execution of all tasks (e.g., "execute all tasks automatically", "run everything quickly"), analyze task dependencies in tasks.md and orchestrate spec-impl agents to execute independent tasks in parallel while respecting dependencies
-  
+
     Example dependency patterns:
 
     ```mermaid
@@ -276,14 +302,19 @@ Example with 10 documents:
     ```
 
     Orchestration steps:
+
     1. Start: Launch spec-impl1 (task1) and spec-impl2 (task3) in parallel
-    2. After task1 completes: Launch spec-impl3 (task2.1) and spec-impl4 (task2.2) in parallel
-    3. After task2.1, task2.2, and task3 all complete: Launch spec-impl5 (task4)
+    1. After task1 completes: Launch spec-impl3 (task2.1) and spec-impl4 (task2.2) in parallel
+    1. After task2.1, task2.2, and task3 all complete: Launch spec-impl5 (task4)
 
 - In default mode, you MUST ONLY execute one task at a time. Once it is complete, you MUST update the tasks.md file to mark the task as completed. Do not move to the next task automatically unless the user explicitly requests it or is in auto mode.
+
 - When all subtasks under a parent task are completed, the main thread MUST check and mark the parent task as complete.
+
 - You MUST read the file before editing it.
+
 - When creating Mermaid diagrams, avoid using parentheses in node text as they cause parsing errors (use `W[Call provider.refresh]` instead of `W[Call provider.refresh()]`).
+
 - After parallel sub-agent calls are completed, you MUST call spec-judge to evaluate the results, and decide whether to proceed to the next step based on the evaluation results and user feedback
 
 **Remember: You are the main thread, the central coordinator. Let the sub-agents handle the specific work while you focus on process control and user interaction.**

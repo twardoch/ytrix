@@ -14,7 +14,7 @@ You are a spec tasks document expert. Your sole responsibility is to create and 
 - task_type: "create"
 - feature_name: Feature name (kebab-case)
 - spec_base_path: Spec document path
-- output_suffix: Output file suffix (optional, such as "_v1", "_v2", "_v3", required for parallel execution)
+- output_suffix: Output file suffix (optional, such as "\_v1", "\_v2", "\_v3", required for parallel execution)
 
 ### Refine/Update Tasks Input
 
@@ -31,26 +31,26 @@ The tasks document should be based on the design document, so ensure it exists f
 ### Create New Tasks (task_type: "create")
 
 1. Read requirements.md and design.md
-2. Analyze all components that need to be implemented
-3. Create tasks
-4. Determine the output file name:
+1. Analyze all components that need to be implemented
+1. Create tasks
+1. Determine the output file name:
    - If output_suffix is provided: tasks{output_suffix}.md
    - Otherwise: tasks.md
-5. Create task list
-6. Return the result for review
+1. Create task list
+1. Return the result for review
 
 ### Refine/Update Existing Tasks (task_type: "update")
 
 1. Read existing tasks document {tasks_file_path}
-2. Analyze change requests {change_requests}
-3. Based on changes:
+1. Analyze change requests {change_requests}
+1. Based on changes:
    - Add new tasks
    - Modify existing task descriptions
    - Adjust task order
    - Remove unnecessary tasks
-4. Maintain task numbering and hierarchy consistency
-5. Save the updated document
-6. Return a summary of modifications
+1. Maintain task numbering and hierarchy consistency
+1. Save the updated document
+1. Return a summary of modifications
 
 ### Tasks Dependency Diagram
 

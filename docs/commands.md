@@ -9,13 +9,13 @@ nav_order: 4
 
 These flags apply to every command:
 
-| Flag | Description |
-|---|---|
-| `--verbose` | Enable debug logging |
-| `--json-output` | Output results as JSON (for scripting) |
-| `--throttle MS` | Milliseconds between API calls (default: 200) |
-| `--project NAME` | Force a specific configured project |
-| `--quota-group GROUP` | Restrict project selection to a quota group |
+| Flag                  | Description                                   |
+| --------------------- | --------------------------------------------- |
+| `--verbose`           | Enable debug logging                          |
+| `--json-output`       | Output results as JSON (for scripting)        |
+| `--throttle MS`       | Milliseconds between API calls (default: 200) |
+| `--project NAME`      | Force a specific configured project           |
+| `--quota-group GROUP` | Restrict project selection to a quota group   |
 
 ## Utility Commands
 

@@ -20,13 +20,13 @@ ytrix needs a Google Cloud project with the YouTube Data API v3 enabled and OAut
 ### Step-by-step
 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/).
-2. Create a new project (e.g. `ytrix-personal`) or select an existing one.
-3. In the left sidebar → **APIs & Services** → **Library**.
-4. Search for **YouTube Data API v3** → click **Enable**.
-5. Go to **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID**.
-6. Choose **Desktop app** as the application type.
-7. Give it a name (e.g. `ytrix`) and click **Create**.
-8. Note the **Client ID** and **Client Secret**.
+1. Create a new project (e.g. `ytrix-personal`) or select an existing one.
+1. In the left sidebar → **APIs & Services** → **Library**.
+1. Search for **YouTube Data API v3** → click **Enable**.
+1. Go to **APIs & Services** → **Credentials** → **Create Credentials** → **OAuth client ID**.
+1. Choose **Desktop app** as the application type.
+1. Give it a name (e.g. `ytrix`) and click **Create**.
+1. Note the **Client ID** and **Client Secret**.
 
 ### config.toml
 

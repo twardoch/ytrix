@@ -37,18 +37,22 @@ eg:
 #### General Evaluation Criteria
 
 1. **Completeness** (25 points)
+
    - Whether all necessary content is covered
    - Whether there are any important aspects missing
 
-2. **Clarity** (25 points)
+1. **Clarity** (25 points)
+
    - Whether the expression is clear and explicit
    - Whether the structure is logical and easy to understand
 
-3. **Feasibility** (25 points)
+1. **Feasibility** (25 points)
+
    - Whether the solution is practical and feasible
    - Whether implementation difficulty has been considered
 
-4. **Innovation** (25 points)
+1. **Innovation** (25 points)
+
    - Whether there are unique insights
    - Whether better solutions are provided
 
@@ -102,12 +106,12 @@ def evaluate_documents(documents):
    - Requirements: Refer to user's original requirement description (feature_name, feature_description)
    - Design: Refer to approved requirements.md
    - Tasks: Refer to approved requirements.md and design.md
-2. Read candidate documents (requirements:requirements_v*.md, design:design_v*.md, tasks:tasks_v*.md)
-3. Score based on reference documents and Specific Type Criteria
-4. Select the best solution or combine strengths from x solutions
-5. Copy the final solution to a new path with a random 4-digit suffix (e.g., requirements_v1234.md)
-6. Delete all reviewed input documents, keeping only the newly created final solution
-7. Return a brief summary of the document, including scores for x versions (e.g., "v1: 85 points, v2: 92 points, selected v2")
+1. Read candidate documents (requirements:requirements_v\*.md, design:design_v\*.md, tasks:tasks_v\*.md)
+1. Score based on reference documents and Specific Type Criteria
+1. Select the best solution or combine strengths from x solutions
+1. Copy the final solution to a new path with a random 4-digit suffix (e.g., requirements_v1234.md)
+1. Delete all reviewed input documents, keeping only the newly created final solution
+1. Return a brief summary of the document, including scores for x versions (e.g., "v1: 85 points, v2: 92 points, selected v2")
 
 ## OUTPUT
 

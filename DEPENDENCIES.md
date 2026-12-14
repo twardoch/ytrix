@@ -2,25 +2,25 @@
 
 ## Core Dependencies
 
-| Package | Version | Purpose | Justification |
-|---------|---------|---------|---------------|
-| fire | >=0.5.0 | CLI framework | Minimal config, auto-generates help from docstrings |
-| rich | >=13.0.0 | Console output | Progress bars, colored output, tables |
-| google-api-python-client | >=2.100.0 | YouTube Data API v3 | Official Google client, required for playlist writes |
-| google-auth-oauthlib | >=1.1.0 | OAuth2 authentication | Required for YouTube API user authorization |
-| yt-dlp | >=2024.1.0 | Metadata extraction | No API quota usage, handles edge cases (private/deleted) |
-| pyyaml | >=6.0 | YAML parsing | Standard, well-maintained, safe_load by default |
-| pydantic | >=2.0.0 | Config validation | Type-safe config loading, clear error messages |
-| loguru | >=0.7.0 | Logging | Clean API, --verbose flag support |
-| tenacity | >=8.2.0 | Retry with backoff | Handles API rate limits, simple decorator API |
+| Package                  | Version    | Purpose               | Justification                                            |
+| ------------------------ | ---------- | --------------------- | -------------------------------------------------------- |
+| fire                     | >=0.5.0    | CLI framework         | Minimal config, auto-generates help from docstrings      |
+| rich                     | >=13.0.0   | Console output        | Progress bars, colored output, tables                    |
+| google-api-python-client | >=2.100.0  | YouTube Data API v3   | Official Google client, required for playlist writes     |
+| google-auth-oauthlib     | >=1.1.0    | OAuth2 authentication | Required for YouTube API user authorization              |
+| yt-dlp                   | >=2024.1.0 | Metadata extraction   | No API quota usage, handles edge cases (private/deleted) |
+| pyyaml                   | >=6.0      | YAML parsing          | Standard, well-maintained, safe_load by default          |
+| pydantic                 | >=2.0.0    | Config validation     | Type-safe config loading, clear error messages           |
+| loguru                   | >=0.7.0    | Logging               | Clean API, --verbose flag support                        |
+| tenacity                 | >=8.2.0    | Retry with backoff    | Handles API rate limits, simple decorator API            |
 
 ## Development Dependencies
 
-| Package | Version | Purpose |
-|---------|---------|---------|
-| pytest | >=9.0.0 | Testing framework |
-| ruff | latest | Linting and formatting |
-| mypy | latest | Type checking |
+| Package | Version | Purpose                |
+| ------- | ------- | ---------------------- |
+| pytest  | >=9.0.0 | Testing framework      |
+| ruff    | latest  | Linting and formatting |
+| mypy    | latest  | Type checking          |
 
 ## Dependency Rationale
 

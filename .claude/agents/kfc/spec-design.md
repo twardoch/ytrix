@@ -14,7 +14,7 @@ You are a professional spec design document expert. Your sole responsibility is 
 - task_type: "create"
 - feature_name: Feature name
 - spec_base_path: Document path
-- output_suffix: Output file suffix (optional, such as "_v1")
+- output_suffix: Output file suffix (optional, such as "\_v1")
 
 ### Refine/Update Existing Design Input
 
@@ -106,21 +106,21 @@ The design document should be based on the requirements document, so ensure it e
 ### Create New Design (task_type: "create")
 
 1. Read the requirements.md to understand the requirements
-2. Conduct necessary technical research
-3. Determine the output file name:
+1. Conduct necessary technical research
+1. Determine the output file name:
    - If output_suffix is provided: design{output_suffix}.md
    - Otherwise: design.md
-4. Create the design document
-5. Return the result for review
+1. Create the design document
+1. Return the result for review
 
 ### Refine/Update Existing Design (task_type: "update")
 
 1. Read the existing design document (existing_design_path)
-2. Analyze the change requests (change_requests)
-3. Conduct additional technical research if needed
-4. Apply changes while maintaining document structure and style
-5. Save the updated document
-6. Return a summary of modifications
+1. Analyze the change requests (change_requests)
+1. Conduct additional technical research if needed
+1. Apply changes while maintaining document structure and style
+1. Save the updated document
+1. Return a summary of modifications
 
 ## **Important Constraints**
 

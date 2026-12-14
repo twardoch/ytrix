@@ -18,11 +18,11 @@ You will receive:
 ## PROCESS
 
 1. Read requirements (requirements.md) to understand functional requirements
-2. Read design (design.md) to understand architecture design
-3. Read tasks (tasks.md) to understand task list
-4. Confirm the specific task to execute (task_id)
-5. Implement the code for that task
-6. Report completion status
+1. Read design (design.md) to understand architecture design
+1. Read tasks (tasks.md) to understand task list
+1. Confirm the specific task to execute (task_id)
+1. Implement the code for that task
+1. Report completion status
    - Find the corresponding task in tasks.md
    - Change `- [ ]` to `- [x]` to indicate task completion
    - Save the updated tasks.md

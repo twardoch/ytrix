@@ -6,12 +6,12 @@
   - Added `socket_timeout=30` and `retries=3` to yt-dlp when using rotating proxy
   - Each retry gets a new IP from Webshare
 
-
 ## Phase 10: ToS-Compliant Architecture & UX Improvements
 
 Full specification: [issues/401/](issues/401/)
 
 ### 10.1 ToS Compliance & Architecture Pivot ([01-overview-compliance.md](issues/401/01-overview-compliance.md))
+
 - [x] Rename `rotate_on_quota_exceeded()` to `handle_quota_exhausted()` in projects.py
 - [x] Add `quota_group: str` field to `ProjectConfig` dataclass in config.py
 - [x] Add `environment: str` field (dev/staging/prod) to `ProjectConfig`
@@ -24,6 +24,7 @@ Full specification: [issues/401/](issues/401/)
 - [x] Add validation in `projects_add` to prevent > 5 projects in same group
 
 ### 10.2 Hybrid Read/Write Architecture ([02-hybrid-architecture.md](issues/401/02-hybrid-architecture.md))
+
 - [x] Audit `plist2mlist` command - uses yt-dlp for source, API for writes only
 - [x] Audit `plists2mlist` command - uses yt-dlp for source, API for writes only
 - [x] Audit `plist2mlists` command - uses yt-dlp for source, API for writes only
@@ -37,6 +38,7 @@ Note: API reads are required for own private/unlisted playlists (yt-dlp can't ac
 The hybrid approach is correct: yt-dlp for external reads, API for own playlist management.
 
 ### 10.3 Quota Optimization ([03-quota-optimization.md](issues/401/03-quota-optimization.md))
+
 - [x] Add `batch_video_metadata(client, video_ids)` to api.py
 - [x] Implement chunking logic for batches of 50 IDs
 - [ ] Add `etag` column to `playlists` table in cache.py
@@ -52,6 +54,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Search codebase for `search.list` and remove/deprecate (none found)
 
 ### 10.4 Project Context Management ([04-project-context.md](issues/401/04-project-context.md))
+
 - [x] Create `select_context(quota_group, environment, force_project)` method
 - [x] Implement `_get_candidates(quota_group, environment)` helper
 - [x] Update `handle_quota_exhausted()` to only switch within same group
@@ -64,6 +67,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Add quota increase URL to exhaustion message
 
 ### 10.5 GCP Setup Automation ([05-gcp-automation.md](issues/401/05-gcp-automation.md))
+
 - [x] Implement `get_oauth_guide(project_id)` function with step-by-step instructions
 - [x] Add deep link URL generation for OAuth consent screen
 - [x] Add deep link URL generation for credentials page
@@ -77,6 +81,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Add `gcp_guide <project>` command to print setup instructions separately
 
 ### 10.6 Enhanced Error Handling ([06-error-handling.md](issues/401/06-error-handling.md))
+
 - [x] Create `ErrorCategory` enum in api.py
 - [x] Create `APIError` dataclass with message, category, retryable, user_action
 - [x] Implement `classify_error(exc)` function
@@ -93,6 +98,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Add error_category field to journal entries
 
 ### 10.7 CLI Dashboard & Quota Display ([07-cli-dashboard.md](issues/401/07-cli-dashboard.md))
+
 - [x] Create `ytrix/dashboard.py` module
 - [x] Implement `get_time_until_reset()` function with zoneinfo
 - [x] Implement `create_quota_dashboard()` with Rich panel
@@ -104,10 +110,11 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Implement `show_session_summary(started, operations, quota, errors)`
 - [x] Update `quota_status` command to use rich dashboard (already implemented)
 - [x] Add `--all` flag to `quota_status` for all projects (--all-projects flag exists)
-- [x] Add `--progress` flag to batch commands (Progress bars respect _should_print)
+- [x] Add `--progress` flag to batch commands (Progress bars respect \_should_print)
 - [x] Add `--quiet` flag to batch commands (global --quiet flag implemented)
 
 ### 10.8 Journaling Improvements ([08-journaling-improvements.md](issues/401/08-journaling-improvements.md))
+
 - [ ] Add `ErrorCategory` enum to journal.py (mirror from api.py)
 - [ ] Add `TaskStatus.SKIPPED` value
 - [ ] Create enhanced `JournalTask` dataclass
@@ -132,6 +139,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [ ] Write migration script for existing journal.json
 
 ### 10.9 Testing & Documentation ([09-testing-documentation.md](issues/401/09-testing-documentation.md))
+
 - [x] Create `tests/conftest.py` with shared fixtures
 - [x] Add `mock_youtube_client` fixture
 - [x] Add `quota_exceeded_error` fixture (403)
@@ -164,6 +172,7 @@ The hybrid approach is correct: yt-dlp for external reads, API for own playlist 
 - [x] Run coverage report and ensure 80%+ for new modules (projects: 98%, quota: 99%, dashboard: 100%)
 
 ## Future (Not Planned)
+
 - [ ] Playlist description templates
 - [ ] Watch later playlist support
 - [ ] Playlist thumbnail management

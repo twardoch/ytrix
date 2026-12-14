@@ -4,44 +4,42 @@ dynamic = ["version"]
 description = "YouTube playlist management CLI"
 readme = "README.md"
 license = "MIT"
-authors = [
-    { name = "Adam Twardoch", email = "adam+github@twardoch.com" }
-]
+authors = [{ name = "Adam Twardoch", email = "adam+github@twardoch.com" }]
 requires-python = ">=3.12"
 keywords = ["youtube", "playlist", "cli", "youtube-api", "yt-dlp"]
 classifiers = [
-    "Development Status :: 4 - Beta",
-    "Environment :: Console",
-    "Intended Audience :: Developers",
-    "License :: OSI Approved :: MIT License",
-    "Operating System :: OS Independent",
-    "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
-    "Topic :: Multimedia :: Video",
-    "Typing :: Typed",
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Multimedia :: Video",
+  "Typing :: Typed",
 ]
 dependencies = [
-    "fire>=0.5.0",
-    "rich>=13.0.0",
-    "google-api-python-client>=2.100.0",
-    "google-auth-oauthlib>=1.1.0",
-    "yt-dlp>=2024.1.0",
-    "pyyaml>=6.0",
-    "pydantic>=2.0.0",
-    "loguru>=0.7.0",
-    "tenacity>=8.2.0",
-    "python-dotenv>=1.0.0",
+  "fire>=0.5.0",
+  "rich>=13.0.0",
+  "google-api-python-client>=2.100.0",
+  "google-auth-oauthlib>=1.1.0",
+  "yt-dlp>=2024.1.0",
+  "pyyaml>=6.0",
+  "pydantic>=2.0.0",
+  "loguru>=0.7.0",
+  "tenacity>=8.2.0",
+  "python-dotenv>=1.0.0",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=7.0.0",
-    "pytest-cov>=4.0.0",
-    "pytest-mock>=3.10.0",
-    "pytest-randomly>=3.15.0",
-    "ruff>=0.1.0",
-    "mypy>=1.0.0",
+  "pytest>=7.0.0",
+  "pytest-cov>=4.0.0",
+  "pytest-mock>=3.10.0",
+  "pytest-randomly>=3.15.0",
+  "ruff>=0.1.0",
+  "mypy>=1.0.0",
 ]
 
 [project.scripts]
@@ -74,7 +72,7 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["SIM113"]  # as_completed doesn't work with enumerate
+ignore = ["SIM113"]                        # as_completed doesn't work with enumerate
 
 [tool.mypy]
 python_version = "3.12"
@@ -85,5 +83,5 @@ warn_return_any = true
 testpaths = ["tests"]
 addopts = "-xvs -m 'not integration'"
 markers = [
-    "integration: tests that call real external services (deselect with '-m \"not integration\"')",
+  "integration: tests that call real external services (deselect with '-m \"not integration\"')",
 ]

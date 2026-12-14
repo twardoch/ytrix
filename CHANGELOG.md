@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 - **Jekyll docs site** (`docs/`): setup guide (OAuth2 walkthrough), `config.toml` schema reference, multi-project quota management guide, full command reference
 - **Test fix**: `test_batch_video_metadata_when_more_than_50_ids_then_chunks` corrected to use `return_value` chain for mock setup, avoiding spurious call-count increments
 
----
+______________________________________________________________________
 
 - **Phase 10: ToS-Compliant Architecture & UX Improvements**
   - **Batch video metadata fetch** via `batch_video_metadata()` with 50-ID chunking

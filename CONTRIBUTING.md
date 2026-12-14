@@ -40,6 +40,6 @@ uvx mypy ytrix/
 ## Before Submitting
 
 1. Run `pytest` - all tests must pass
-2. Run `ruff check` - no lint errors
-3. Run `ruff format` - code is formatted
-4. Update CHANGELOG.md if adding features
+1. Run `ruff check` - no lint errors
+1. Run `ruff format` - code is formatted
+1. Update CHANGELOG.md if adding features

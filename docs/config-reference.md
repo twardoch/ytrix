@@ -19,12 +19,12 @@ client_secret = "your-client-secret"
 
 ## config.toml Keys
 
-| Key | Type | Required | Description |
-|---|---|---|---|
-| `channel_id` | string | Yes | Your YouTube channel ID (starts with `UC`) |
-| `[oauth].client_id` | string | Yes (single project) | OAuth 2.0 Desktop client ID |
-| `[oauth].client_secret` | string | Yes (single project) | OAuth 2.0 Desktop client secret |
-| `[[projects]]` | array | No | Multiple GCP projects for quota rotation |
+| Key                     | Type   | Required             | Description                                |
+| ----------------------- | ------ | -------------------- | ------------------------------------------ |
+| `channel_id`            | string | Yes                  | Your YouTube channel ID (starts with `UC`) |
+| `[oauth].client_id`     | string | Yes (single project) | OAuth 2.0 Desktop client ID                |
+| `[oauth].client_secret` | string | Yes (single project) | OAuth 2.0 Desktop client secret            |
+| `[[projects]]`          | array  | No                   | Multiple GCP projects for quota rotation   |
 
 ## Multi-Project Setup
 
@@ -50,13 +50,13 @@ priority      = 0
 
 ### `[[projects]]` Keys
 
-| Key | Type | Description |
-|---|---|---|
-| `name` | string | Unique project name (used with `--project`) |
-| `client_id` | string | OAuth 2.0 client ID for this project |
-| `client_secret` | string | OAuth 2.0 client secret for this project |
-| `quota_group` | string | Group name for context switching |
-| `priority` | int | Lower = preferred; 0 is highest |
+| Key             | Type   | Description                                 |
+| --------------- | ------ | ------------------------------------------- |
+| `name`          | string | Unique project name (used with `--project`) |
+| `client_id`     | string | OAuth 2.0 client ID for this project        |
+| `client_secret` | string | OAuth 2.0 client secret for this project    |
+| `quota_group`   | string | Group name for context switching            |
+| `priority`      | int    | Lower = preferred; 0 is highest             |
 
 ### Context Switching
 
@@ -69,21 +69,21 @@ ytrix switches to another project in the same `quota_group` when:
 
 ## Quota Costs
 
-| Operation | Units |
-|---|---|
-| Playlist create | 50 |
-| Playlist update | 50 |
-| Playlist delete | 50 |
-| Video add / remove | 50 each |
-| Playlist list (per page) | 1 |
-| Video metadata list | 1 |
+| Operation                | Units   |
+| ------------------------ | ------- |
+| Playlist create          | 50      |
+| Playlist update          | 50      |
+| Playlist delete          | 50      |
+| Video add / remove       | 50 each |
+| Playlist list (per page) | 1       |
+| Video metadata list      | 1       |
 
 A batch copy of 10 playlists × 100 videos ≈ 50,500 units (needs ~5 projects at 10k each).
 
 ## Token Storage
 
-| Path | Contents |
-|---|---|
-| `~/.ytrix/token.json` | OAuth token (single project) |
-| `~/.ytrix/tokens/{name}.json` | Per-project OAuth tokens |
-| `~/.ytrix/quota_state.json` | Daily quota usage per project |
+| Path                          | Contents                      |
+| ----------------------------- | ----------------------------- |
+| `~/.ytrix/token.json`         | OAuth token (single project)  |
+| `~/.ytrix/tokens/{name}.json` | Per-project OAuth tokens      |
+| `~/.ytrix/quota_state.json`   | Daily quota usage per project |

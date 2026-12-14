@@ -18,8 +18,8 @@ from ytrix.logging import logger
 class TaskStatus(str, Enum):
     """The current state of a batch task.
 
-Tracks whether a sync operation is waiting, running, done, or broken.
-"""
+    Tracks whether a sync operation is waiting, running, done, or broken.
+    """
 
     PENDING = "pending"
     IN_PROGRESS = "in_progress"
@@ -32,9 +32,9 @@ Tracks whether a sync operation is waiting, running, done, or broken.
 class Task:
     """A single sync operation tracking one source playlist to one target.
 
-Records exactly what happened: how many videos were added, what broke if 
-it failed, and what to try next.
-"""
+    Records exactly what happened: how many videos were added, what broke if
+    it failed, and what to try next.
+    """
 
     source_playlist_id: str
     source_title: str
