@@ -10,12 +10,12 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Automatic retry with exponential backoff
-- After 3 consecutive rate limits on a project, switches to another project in the same quota group
+- Batch copies switch immediately to an available project in the same group. They avoid the limited project for 60 seconds.
+- If there is no available project or the switch budget is spent, the batch stops with its journal intact.
 
 **What you can do**:
 
-- Wait - requests retry automatically
+- Wait for the cooldown, then use `--resume` for a stopped batch
 - Use `--throttle 1000` to slow down requests
 - Add more projects to your quota group for automatic rotation
 
@@ -86,7 +86,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Automatic retry with exponential backoff
+- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded, so ytrix checks the channel before trying it again.
 
 **What you can do**:
 
@@ -99,7 +99,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Automatic retry with exponential backoff
+- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded, so ytrix checks the channel before trying it again.
 
 **What you can do**:
 
@@ -131,6 +131,12 @@ ytrix journal_status
 # Resume with same input file
 ytrix plists2mlists playlists.txt --resume
 ```
+
+Resume reads the journal, including failed and in-progress tasks. If a source cannot be read, it stays unfinished. Missing, private or invalid videos are reported as skipped. The journal clears automatically only after every playlist completes or is skipped.
+
+If creation was interrupted before the target ID was saved, resume checks playlists owned by the signed-in account for the exact title used in the request. With no match it tries creation again. With matches it prints every matching URL and leaves the task unfinished. Check those playlists yourself. Delete a confirmed stray copy and resume, or remove that source from the file and start a fresh batch without `--resume`. A fresh batch replaces a valid journal, so account for any other unfinished tasks first.
+
+A quota accounting warning means the local usage total may be low. A journal write error stops the batch. Correct the disk problem before resuming. If the journal is corrupt, both fresh and resumed copies refuse to replace it. Inspect the reported path and restore a valid file, or use `journal_status --clear` only if you intend to discard recovery data.
 
 ### Quota exhausted during batch
 

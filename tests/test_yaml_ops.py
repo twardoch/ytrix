@@ -212,7 +212,19 @@ class TestMetadataOnlyYaml:
         edited = yaml_to_playlists(exported.replace("Old", "New"))[0]
         assert diff_playlists(self.CURRENT, edited) == {"title": {"old": "Old", "new": "New"}}
 
-    @pytest.mark.parametrize("videos", ["[]", ""])
-    def test_explicitly_empty_videos_removes_them(self, videos: str) -> None:
-        edited = yaml_to_playlists(f"playlists:\n- id: PL1\n  title: Old\n  videos: {videos}\n")[0]
+    def test_explicitly_empty_videos_removes_them(self) -> None:
+        edited = yaml_to_playlists("playlists: [{id: PL1, title: Old, videos: []}]")[0]
         assert diff_playlists(self.CURRENT, edited) == {"videos_removed": ["a"]}
+
+    @pytest.mark.parametrize("videos", ["", "null", "false", "0", "{}", "text"])
+    def test_non_list_videos_rejected(self, videos: str) -> None:
+        with pytest.raises(ValueError, match="PL1.*videos.*list"):
+            yaml_to_playlists(f"playlists:\n- id: PL1\n  title: Old\n  videos: {videos}\n")
+
+    def test_missing_metadata_is_unchanged(self) -> None:
+        current = Playlist(id="PL1", title="Old", description="Keep", privacy="private")
+        edited = yaml_to_playlists("playlists: [{id: PL1, title: New}]")[0]
+        assert diff_playlists(current, edited) == {"title": {"old": "Old", "new": "New"}}
+        assert edited.to_dict() == {"id": "PL1", "title": "New"}
+        edited = yaml_to_playlists("playlists: [{id: PL1, description: ''}]")[0]
+        assert diff_playlists(current, edited) == {"description": {"old": "Keep", "new": ""}}

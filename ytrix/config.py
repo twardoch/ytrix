@@ -23,8 +23,12 @@ Multi-project config.toml:
 """
 # this_file: ytrix/config.py
 
+import json
+import os
 import tomllib
 from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any
 
 from pydantic import BaseModel, field_validator
 
@@ -174,6 +178,15 @@ def get_config_dir() -> Path:
     config_dir = Path.home() / ".ytrix"
     config_dir.mkdir(exist_ok=True)
     return config_dir
+
+
+def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    """Replace private state only after the complete file has closed successfully."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile("w", dir=path.parent, delete_on_close=False) as temp:
+        json.dump(data, temp, indent=2)
+        temp.close()
+        os.replace(temp.name, path)
 
 
 def get_tokens_dir() -> Path:

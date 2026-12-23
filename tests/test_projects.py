@@ -919,6 +919,33 @@ def test_unknown_rate_limit_leaves_current_project_available():
     assert manager.current_state.rate_limit_hits == 0
 
 
+def test_failed_quota_state_replace_preserves_previous_file() -> None:
+    config = Config(channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="secret"))
+    manager = ProjectManager(config)
+    before = manager.state_path.read_bytes()
+    manager.current_state.quota_used = 50
+    with patch("os.replace", side_effect=OSError("disk full")), pytest.raises(OSError):
+        manager._save_state()
+    assert manager.state_path.read_bytes() == before
+
+
+def test_quota_rotation_and_context_skip_cooling_project() -> None:
+    config = Config(
+        channel_id="UC123",
+        projects=[
+            ProjectConfig(name=name, client_id=name, client_secret="secret")
+            for name in ("first", "second", "third")
+        ],
+    )
+    manager = ProjectManager(config)
+    assert manager.handle_rate_limited()
+    assert manager.current_project.name == "second"
+    assert manager.handle_quota_exhausted()
+    assert manager.current_project.name == "third"
+    assert manager.select_context().name == "third"
+    assert not manager.handle_quota_exhausted()
+
+
 def test_context_by_environment_excludes_exhausted():
     config = Config(
         channel_id="UC123",
@@ -933,3 +960,17 @@ def test_context_by_environment_excludes_exhausted():
     with pytest.raises(ValueError, match="matching environment='dev'"):
         manager.select_context(environment="dev")
     assert manager.select_context().name == "prod"
+
+
+def test_mixed_named_default_does_not_use_legacy_token(isolated_home: Path) -> None:
+    config = Config(
+        channel_id="UC123",
+        oauth=OAuthConfig(client_id="legacy", client_secret="s"),
+        projects=[ProjectConfig(name="default", client_id="named", client_secret="s")],
+    )
+    manager = ProjectManager(config)
+    with patch("ytrix.projects.load_credentials") as load:
+        manager.get_credentials()
+    load.assert_called_once_with(
+        isolated_home / ".ytrix/tokens/default.json", manager.current_project
+    )

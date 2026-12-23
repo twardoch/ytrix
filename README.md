@@ -59,7 +59,9 @@ quota_group = "client"
 priority = 0
 ```
 
-**Context Switching**: ytrix automatically switches to another project in the same `quota_group` when:
+`--project` takes precedence over `--quota-group`. With neither flag, several named projects enable project selection. With just one named project, `[oauth]` remains the default if present. Otherwise ytrix uses the named project.
+
+**Context Switching**: During batch copies, ytrix switches to another project in the same `quota_group` when:
 
 - Daily quota is exhausted (403 quotaExceeded)
 - A batch command is rate limited (429)
@@ -92,7 +94,7 @@ A batch copy of 10 playlists with 100 videos each ≈ 50,500 units, so about fiv
 
 ### Error Recovery
 
-**Rate Limits (429)**: Automatic retry with exponential backoff. With several projects configured, `plists2mlists` switches to another project in the same quota group straight away, and avoids the limited one for 60 seconds.
+**Rate limits (429)**. Batch copies avoid rate-limited projects for 60 seconds. If no eligible project remains or the switch limit is reached, wait and run with `--resume`.
 
 **Quota Exhaustion (403)**: Cannot retry until midnight PT. Use `--resume` to continue:
 
@@ -173,7 +175,8 @@ Features:
 
 - **Deduplication**: Skips playlists that already exist with identical videos
 - **Smart matching**: Updates existing playlists if >75% videos match
-- **Journaling**: Tracks progress, resumes after interruption or quota limits
+- **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. Permanently rejected videos are listed in the summary.
+- **Interrupted creation**. If YouTube may have created a playlist, resume checks for its exact title. Review any matching links before continuing. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
 
 ### Split playlist by channel or year
 
@@ -197,7 +200,9 @@ ytrix yaml2mlists my_playlists.yaml --dry-run  # Preview changes
 ytrix yaml2mlists my_playlists.yaml            # Apply changes
 ```
 
-If a playlist has no `videos` key, only its title, description and privacy are updated. If it has one, the playlist is made to match that list, so videos missing from it are removed.
+Omitted fields stay unchanged. A `videos` list sets the exact order and number of copies. Only `videos: []` empties a playlist. A blank or non-list value stops the entire import before any writes. Failed additions prevent removals for that playlist.
+
+Detailed and single-playlist exports read current membership from YouTube at one quota unit per page of up to 50 items per playlist. A failed read aborts the export. Preview edits before importing, since a saved list can become stale.
 
 ### Export single playlist to YAML
 

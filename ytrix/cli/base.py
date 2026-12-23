@@ -129,28 +129,20 @@ class BaseCLI:
 
         If --project was specified, selects that project.
         If --quota-group was specified, selects from that group.
-        If [[projects]] are configured, uses ProjectManager (rotates if there are several).
-        Falls back to the legacy [oauth] section only if there are none.
+        Otherwise, [oauth] takes precedence over a single named project.
         """
         manager = get_project_manager(config)
         self._manager = manager  # Store for quota rotation in batch operations
-        quota.get_tracker().on_record = manager.record_quota
 
         if self._project:
             manager.select_project(self._project)
-            return manager.get_client()
-
-        if self._quota_group:
+        elif self._quota_group:
             manager.select_context(quota_group=self._quota_group)
-            return manager.get_client()
+        elif not config.projects or (config.oauth and not config.is_multi_project):
+            # With a named backup the manager tracks that project, not the legacy account.
+            quota.get_tracker().on_record = None if config.projects else manager.record_quota
+            return api.get_youtube_client(config)
 
-        # Any [[projects]] entry, even a single one, has its credentials there and not in [oauth]
-        if config.projects:
-            logger.debug(
-                "Using ProjectManager (project: {})",
-                manager.current_project.name,
-            )
-            return manager.get_client()
-
-        # Legacy single-project mode
-        return api.get_youtube_client(config)
+        quota.get_tracker().on_record = manager.record_quota
+        logger.debug("Using ProjectManager (project: {})", manager.current_project.name)
+        return manager.get_client()

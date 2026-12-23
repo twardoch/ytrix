@@ -12,7 +12,7 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from ytrix.config import get_config_dir
+from ytrix.config import get_config_dir, write_json_atomic
 from ytrix.logging import logger
 
 
@@ -48,6 +48,8 @@ class Task:
     last_updated: str = ""
     match_type: str | None = None  # "exact", "partial", "none"
     match_playlist_id: str | None = None  # ID of matching target playlist
+    create_started: bool = False
+    skipped_video_ids: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the task into a dictionary for JSON storage."""
@@ -63,6 +65,8 @@ class Task:
             "last_updated": self.last_updated,
             "match_type": self.match_type,
             "match_playlist_id": self.match_playlist_id,
+            "create_started": self.create_started,
+            "skipped_video_ids": self.skipped_video_ids,
         }
 
     @classmethod
@@ -80,6 +84,8 @@ class Task:
             last_updated=data.get("last_updated", ""),
             match_type=data.get("match_type"),
             match_playlist_id=data.get("match_playlist_id"),
+            create_started=data.get("create_started", False),
+            skipped_video_ids=data.get("skipped_video_ids", []),
         )
 
 
@@ -103,10 +109,16 @@ class Journal:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Journal":
         """Rebuild a Task object from a JSON dictionary."""
+        if not isinstance(data["tasks"], list):
+            raise ValueError("tasks must be a list")
+        tasks: dict[str, Task] = {}
+        for entry in data["tasks"]:
+            task = Task.from_dict(entry)
+            tasks.setdefault(task.source_playlist_id, task)
         return cls(
             batch_id=data["batch_id"],
             created_at=data["created_at"],
-            tasks=[Task.from_dict(t) for t in data.get("tasks", [])],
+            tasks=list(tasks.values()),
         )
 
 
@@ -118,17 +130,16 @@ def get_journal_path() -> Path:
 def load_journal() -> Journal | None:
     """Load journal from disk, returns None if not found."""
     path = get_journal_path()
-    if not path.exists():
-        return None
     try:
         with open(path) as f:
             data = json.load(f)
         journal = Journal.from_dict(data)
         logger.debug("Loaded journal with {} tasks", len(journal.tasks))
         return journal
-    except (json.JSONDecodeError, KeyError) as e:
-        logger.warning("Failed to load journal: {}", e)
+    except FileNotFoundError:
         return None
+    except (ValueError, KeyError, TypeError) as e:
+        raise ValueError(f"Corrupt journal at {path}: {e}") from e
 
 
 def save_journal(journal: Journal) -> None:
@@ -136,10 +147,7 @@ def save_journal(journal: Journal) -> None:
     if journal.preview:
         return
     path = get_journal_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with open(path, "w") as f:
-        json.dump(journal.to_dict(), f, indent=2)
-    path.chmod(0o600)  # Restrict permissions
+    write_json_atomic(path, journal.to_dict())
     logger.debug("Saved journal to {}", path)
 
 
@@ -158,6 +166,8 @@ def create_journal(source_playlists: list[tuple[str, str]], preview: bool = Fals
         source_playlists: List of (playlist_id, title) tuples
         preview: Keep the journal in memory only
     """
+    if not preview:
+        load_journal()  # Refuse to overwrite unreadable recovery data.
     now = datetime.now().isoformat()
     batch_id = f"batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
     tasks = [
@@ -210,18 +220,8 @@ def update_task(
 
 
 def get_pending_tasks(journal: Journal) -> list[Task]:
-    """Get tasks that need processing.
-
-    These are pending tasks, failed ones with retries left, and in-progress ones,
-    which only exist when a previous run was killed half-way.
-    """
-    max_retries = 3
-    return [
-        t
-        for t in journal.tasks
-        if t.status in (TaskStatus.PENDING, TaskStatus.IN_PROGRESS)
-        or (t.status == TaskStatus.FAILED and t.retry_count < max_retries)
-    ]
+    """Return all unfinished tasks, even after repeated manual resumes."""
+    return [t for t in journal.tasks if t.status not in (TaskStatus.COMPLETED, TaskStatus.SKIPPED)]
 
 
 def get_journal_summary(journal: Journal) -> dict[str, int]:

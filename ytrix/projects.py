@@ -23,7 +23,14 @@ from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from ytrix.auth import load_credentials
-from ytrix.config import Config, ProjectConfig, get_config_dir, get_token_path
+from ytrix.config import (
+    Config,
+    ProjectConfig,
+    get_config_dir,
+    get_token_path,
+    get_tokens_dir,
+    write_json_atomic,
+)
 from ytrix.info import get_proxy_url
 from ytrix.logging import logger
 from ytrix.quota import DAILY_QUOTA_LIMIT
@@ -234,9 +241,7 @@ class ProjectManager:
             "current_index": self._current_index,
             "projects": [s.to_dict() for s in self._states.values()],
         }
-        with open(self.state_path, "w") as f:
-            json.dump(data, f, indent=2)
-        self.state_path.chmod(0o600)
+        write_json_atomic(self.state_path, data)
 
     def _check_quota_reset(self) -> None:
         """Reset quota counters if a new day has started (PT)."""
@@ -297,7 +302,7 @@ class ProjectManager:
 
         Returns:
             True if switch succeeded (another project available in same group).
-            False if all projects in the group are exhausted.
+            False if all projects in the group are exhausted or cooling down.
         """
         exhausted = self.current_project
         self.mark_exhausted()
@@ -313,13 +318,13 @@ class ProjectManager:
         available = [
             c
             for c in candidates
-            if c.name != exhausted.name and not self.get_state(c.name).is_exhausted
+            if c.name != exhausted.name and self.get_state(c.name).is_available()
         ]
 
         if not available:
             logger.error(
-                "All projects in quota_group '{}' exhausted! "
-                "Wait for quota reset at midnight PT, use a different quota_group, "
+                "No projects available in quota_group '{}'. "
+                "Wait for cooldown or quota reset at midnight PT, use a different quota_group, "
                 "or request more quota: {}",
                 quota_group,
                 QUOTA_EXTENSION_URL,
@@ -395,8 +400,7 @@ class ProjectManager:
 
         if not available:
             logger.warning(
-                "No other projects available in quota_group '{}', "
-                "staying on '{}' (will retry with backoff)",
+                "No other projects available in quota_group '{}', staying on '{}'",
                 quota_group,
                 project_name,
             )
@@ -473,8 +477,7 @@ class ProjectManager:
         if environment:
             candidates = [p for p in candidates if p.environment == environment]
 
-        # Filter out exhausted projects
-        candidates = [p for p in candidates if not self.get_state(p.name).is_exhausted]
+        candidates = [p for p in candidates if self.get_state(p.name).is_available()]
 
         if not candidates:
             filters = []
@@ -501,7 +504,11 @@ class ProjectManager:
             return self._credentials
 
         project = self.current_project
-        self._credentials = load_credentials(get_token_path(project.name), project)
+        token_path = get_token_path(project.name)
+        if self.config.oauth and self.config.projects and project.name == "default":
+            # The legacy account already owns token.json.
+            token_path = get_tokens_dir() / "default.json"
+        self._credentials = load_credentials(token_path, project)
         return self._credentials
 
     def get_client(self) -> Any:

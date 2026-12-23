@@ -69,7 +69,10 @@ class QuotaTracker:
         self.used += units
         self.operations[operation] = self.operations.get(operation, 0) + 1
         if self.on_record is not None:
-            self.on_record(units)
+            try:
+                self.on_record(units)
+            except OSError as error:
+                logger.warning("Could not save quota usage for {}: {}", operation, error)
         logger.debug("Quota: +{} units for {} (total: {})", units, operation, self.used)
 
     @property

@@ -154,13 +154,8 @@ class TestMlist2yaml:
     def test_exports_single_playlist(
         self, cli: YtrixCLI, mock_config: Config, mock_youtube_client: MagicMock, tmp_path: Path
     ) -> None:
-        """Exports single playlist to YAML using yt-dlp for videos."""
+        """Exports single playlist to YAML using the API for videos."""
         videos = [Video(id="v1", title="V1", channel="Ch", position=0)]
-        extracted_playlist = Playlist(
-            id="PLsingle",
-            title="Single Playlist",
-            videos=videos,
-        )
         output_path = tmp_path / "single.yaml"
 
         # Mock the API metadata response
@@ -176,9 +171,7 @@ class TestMlist2yaml:
         with (
             patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
             patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_youtube_client),
-            patch(
-                "ytrix.cli.yaml_sync.extractor.extract_playlist", return_value=extracted_playlist
-            ),
+            patch("ytrix.api.get_playlist_videos", return_value=videos),
         ):
             result = cli.mlist2yaml("PLsingle", output=str(output_path))
 
@@ -193,11 +186,6 @@ class TestMlist2yaml:
         import json as json_mod
 
         videos = [Video(id="v1", title="V1", channel="Ch", position=0)]
-        extracted_playlist = Playlist(
-            id="PLsingle",
-            title="Single Playlist",
-            videos=videos,
-        )
 
         # Mock the API metadata response
         mock_youtube_client.playlists.return_value.list.return_value.execute.return_value = {
@@ -212,9 +200,7 @@ class TestMlist2yaml:
         with (
             patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
             patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_youtube_client),
-            patch(
-                "ytrix.cli.yaml_sync.extractor.extract_playlist", return_value=extracted_playlist
-            ),
+            patch("ytrix.api.get_playlist_videos", return_value=videos),
         ):
             cli_json.mlist2yaml("PLsingle")
 
@@ -224,10 +210,10 @@ class TestMlist2yaml:
         assert parsed["playlist"]["title"] == "Single Playlist"
         assert len(parsed["playlist"]["videos"]) == 1
 
-    def test_falls_back_to_api_for_private_playlist(
+    def test_exports_private_playlist(
         self, cli: YtrixCLI, mock_config: Config, mock_youtube_client: MagicMock, tmp_path: Path
     ) -> None:
-        """Falls back to API when yt-dlp fails (e.g., private playlist)."""
+        """Private playlist membership uses authenticated API access."""
         videos = [Video(id="v1", title="V1", channel="Ch", position=0)]
         output_path = tmp_path / "private.yaml"
 
@@ -244,9 +230,6 @@ class TestMlist2yaml:
         with (
             patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
             patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_youtube_client),
-            patch(
-                "ytrix.cli.yaml_sync.extractor.extract_playlist", side_effect=Exception("Private")
-            ),
             patch("ytrix.cli.yaml_sync.api.get_playlist_videos", return_value=videos),
         ):
             result = cli.mlist2yaml("PLprivate", output=str(output_path))
@@ -342,23 +325,26 @@ def _items(*ids: str) -> dict:
 
 
 @pytest.mark.parametrize("as_json", [True, False])
-def test_export_details_uses_api_only_for_private_playlist(
-    youtube, sample_playlist_data, mock_ytdlp_playlist_info, as_json, tmp_path, capsys
+def test_export_details_uses_current_api_membership(
+    youtube: MagicMock,
+    sample_playlist_data: dict,
+    as_json: bool,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     private = dict(sample_playlist_data, id="PLprivate", status={"privacyStatus": "private"})
     youtube.playlists().list().execute.return_value = {"items": [sample_playlist_data, private]}
     items = youtube.playlistItems()
-    items.list().execute.return_value = _items("private1")
+    items.list().execute.side_effect = [_items("recent"), _items("private1")]
     items.reset_mock()
     path = tmp_path / "all.yaml"
-    with patch("ytrix.extractor.YoutubeDL") as downloader:
-        downloader.return_value.__enter__.return_value.extract_info.side_effect = [
-            mock_ytdlp_playlist_info,
-            RuntimeError("private"),
-        ]
+    with patch("ytrix.extractor.extract_playlist") as extract:
         result = YtrixCLI(json_output=as_json).mlists2yaml(str(path), details=True)
-    items.list.assert_called_once()
-    assert items.list.call_args.kwargs["playlistId"] == "PLprivate"
+    extract.assert_not_called()
+    assert [call.kwargs["playlistId"] for call in items.list.call_args_list] == [
+        "PL123abc",
+        "PLprivate",
+    ]
     if as_json:
         assert not path.exists()
         assert json.loads(capsys.readouterr().out) == result
@@ -368,17 +354,18 @@ def test_export_details_uses_api_only_for_private_playlist(
         assert "Found 2 playlists" in capsys.readouterr().out
         data = yaml.safe_load(path.read_text())
     assert [[v["id"] for v in p["videos"]] for p in data["playlists"]] == [
-        ["vid1", "vid2"],
+        ["recent"],
         ["private1"],
     ]
 
 
-def test_export_single_playlist_as_json(youtube, mock_ytdlp_playlist_info, capsys) -> None:
-    with patch("ytrix.extractor.YoutubeDL") as downloader:
-        downloader.return_value.__enter__.return_value.extract_info.return_value = (
-            mock_ytdlp_playlist_info
-        )
+def test_export_single_playlist_as_json(
+    youtube: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    youtube.playlistItems().list().execute.return_value = _items("recent", "vid2")
+    with patch("ytrix.extractor.extract_playlist") as extract:
         result = YtrixCLI(json_output=True).mlist2yaml("PL123abc")
+    extract.assert_not_called()
     assert json.loads(capsys.readouterr().out) == result
     assert result["playlist"]["title"] == "Sample Playlist"
     assert result["playlist"]["videos"][1]["id"] == "vid2"
@@ -436,8 +423,8 @@ def test_import_reorders_using_item_ids(youtube, tmp_path) -> None:
     youtube.playlists().update.assert_not_called()
 
 
-def test_import_handles_disappeared_item_and_continues_after_bad_video(
-    youtube, tmp_path, bad_request_error
+def test_failed_replacement_preserves_items_and_continues_additions(
+    youtube: MagicMock, tmp_path: Path, bad_request_error: Exception
 ) -> None:
     path = tmp_path / "edits.yaml"
     path.write_text("""playlists:
@@ -447,11 +434,12 @@ def test_import_handles_disappeared_item_and_continues_after_bad_video(
   videos: [{id: invalid}, {id: good}]
 """)
     items = youtube.playlistItems()
-    items.list().execute.side_effect = [_items("gone", "remove"), _items("remove")]
+    items.list().execute.return_value = _items("keep")
     items.insert().execute.side_effect = [bad_request_error, {"id": "item-good"}]
     items.reset_mock()
     YtrixCLI(throttle=0).yaml2mlist(str(path))
-    items.delete.assert_called_once_with(id="item-remove")
+    items.delete.assert_not_called()
+    items.update.assert_not_called()
     assert [
         call.kwargs["body"]["snippet"]["resourceId"]["videoId"]
         for call in items.insert.call_args_list
@@ -467,8 +455,14 @@ def test_export_missing_playlist_does_not_write_file(youtube, tmp_path) -> None:
 
 
 @pytest.mark.parametrize("as_json", [False, True])
+@pytest.mark.parametrize("replace", [False, True])
 def test_import_reports_videos_that_could_not_be_added(
-    youtube, sample_playlist_data, tmp_path, capsys, as_json
+    youtube: MagicMock,
+    sample_playlist_data: dict,
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    as_json: bool,
+    replace: bool,
 ) -> None:
     path = tmp_path / "edits.yaml"
     path.write_text("""playlists:
@@ -479,6 +473,8 @@ def test_import_reports_videos_that_could_not_be_added(
   - {id: bad, title: Bad, channel: C, position: 0}
 """)
     youtube.playlists().list().execute.return_value = {"items": [sample_playlist_data]}
+    if replace:
+        youtube.playlistItems().list().execute.return_value = _items("keep")
     with patch("ytrix.api.add_video_to_playlist", side_effect=ValueError("rejected")):
         YtrixCLI(json_output=as_json).yaml2mlists(str(path))
     out = capsys.readouterr().out
@@ -486,5 +482,118 @@ def test_import_reports_videos_that_could_not_be_added(
         playlist = json.loads(out)["playlists"][0]
         assert playlist["applied"] is False
         assert playlist["videos_failed"] == ["bad"]
+        assert playlist.get("removals_skipped", []) == (["keep"] if replace else [])
     else:
         assert "Could not add: bad" in out
+        assert ("Skipped removals" in out) is replace
+
+
+def test_invalid_second_playlist_blocks_all_writes(youtube: MagicMock, tmp_path: Path) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("""playlists:
+- {id: PL123abc, title: Changed}
+- {id: PLbad, title: Broken, videos: false}
+""")
+    with pytest.raises(ValueError, match="PLbad"):
+        YtrixCLI().yaml2mlists(str(path))
+    youtube.playlists().update.assert_not_called()
+    youtube.playlistItems().delete.assert_not_called()
+
+
+def test_detail_read_failure_preserves_file(
+    youtube: MagicMock, sample_playlist_data: dict, tmp_path: Path
+) -> None:
+    path = tmp_path / "keep.yaml"
+    path.write_text("original")
+    youtube.playlists().list().execute.return_value = {
+        "items": [sample_playlist_data, dict(sample_playlist_data, id="PL2")]
+    }
+    youtube.playlistItems().list().execute.side_effect = [_items("first"), OSError("offline")]
+    with patch("ytrix.extractor.extract_playlist"), pytest.raises(OSError, match="offline"):
+        YtrixCLI().mlists2yaml(str(path), details=True)
+    assert path.read_text() == "original"
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_import_reconciles_occurrences_before_reordering(
+    youtube: MagicMock, tmp_path: Path, dry_run: bool
+) -> None:
+    path = tmp_path / "edits.yaml"
+    path.write_text("""playlists:
+- id: PL123abc
+  title: Sample Playlist
+  videos: [{id: C}, {id: C}, {id: A}]
+""")
+    items = youtube.playlistItems()
+    before = _items("A", "A", "B")
+    before["items"][1]["id"] = "extra-A"
+    after = _items("A", "C", "C")
+    after["items"][2]["id"] = "extra-C"
+    items.list().execute.side_effect = [before, before, after]
+    items.insert().execute.side_effect = [{"id": "item-C"}, {"id": "extra-C"}]
+    items.reset_mock()
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlists(str(path), dry_run=dry_run)
+    playlist = result["playlists"][0]
+    assert playlist["changes"] == {
+        "videos_added": ["C", "C"],
+        "videos_removed": ["A", "B"],
+        "videos_reordered": True,
+    }
+    assert playlist["applied"] is not dry_run
+    if dry_run:
+        assert playlist["video_order"] == ["C", "C", "A"]
+        items.insert.assert_not_called()
+        items.delete.assert_not_called()
+        items.update.assert_not_called()
+        return
+    assert [name for name, _, _ in items.method_calls if name != "list"] == [
+        "insert",
+        "insert",
+        "delete",
+        "delete",
+        "update",
+        "update",
+    ]
+    assert {call.kwargs["id"] for call in items.delete.call_args_list} == {"extra-A", "item-B"}
+    moves = [call.kwargs["body"] for call in items.update.call_args_list]
+    assert [(move["id"], move["snippet"]["position"]) for move in moves] == [
+        ("item-C", 0),
+        ("extra-C", 1),
+    ]
+
+
+def test_reorder_moves_distinct_items_for_repeated_id(youtube: MagicMock, tmp_path: Path) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text(
+        "playlists: [{id: PL123abc, title: Sample Playlist, videos: [{id: A}, {id: A}, {id: B}]}]"
+    )
+    items = youtube.playlistItems()
+    before = _items("B", "A", "A")
+    before["items"][2]["id"] = "other-A"
+    items.list().execute.return_value = before
+    YtrixCLI(json_output=True, throttle=0).yaml2mlists(str(path))
+    assert [call.kwargs["body"]["id"] for call in items.update.call_args_list] == [
+        "item-A",
+        "other-A",
+    ]
+
+
+def test_disappeared_duplicate_does_not_remove_last_copy(
+    youtube: MagicMock, tmp_path: Path
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, videos: [{id: A}]}]")
+    items = youtube.playlistItems()
+    items.list().execute.side_effect = [_items("A", "A", "remove"), _items("A", "remove")]
+    YtrixCLI(throttle=0).yaml2mlists(str(path))
+    items.delete.assert_called_once_with(id="item-remove")
+
+
+def test_dry_run_shows_requested_order(
+    youtube: MagicMock, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, videos: [{id: C}, {id: A}]}]")
+    youtube.playlistItems().list().execute.return_value = _items("A", "B")
+    YtrixCLI().yaml2mlists(str(path), dry_run=True)
+    assert "video_order: ['C', 'A']" in capsys.readouterr().out

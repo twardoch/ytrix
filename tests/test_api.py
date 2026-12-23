@@ -4,12 +4,14 @@
 import json
 import os
 import time
+from collections.abc import Callable
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 from googleapiclient.errors import HttpError
 
+from ytrix import quota
 from ytrix.api import (
     APIError,
     ErrorCategory,
@@ -17,8 +19,10 @@ from ytrix.api import (
     Throttler,
     _is_retryable_error,
     add_video_to_playlist,
+    add_video_to_playlist_raw,
     classify_error,
     create_playlist,
+    create_playlist_raw,
     get_credentials,
     get_playlist_items,
     get_playlist_videos,
@@ -32,6 +36,8 @@ from ytrix.api import (
     update_playlist,
     update_playlist_item_position,
 )
+from ytrix.config import Config, OAuthConfig
+from ytrix.projects import ProjectManager
 
 
 @pytest.fixture
@@ -71,6 +77,37 @@ class TestCreatePlaylist:
         call_kwargs = mock_client.playlists().insert.call_args
         body = call_kwargs.kwargs.get("body", call_kwargs[1].get("body", {}))
         assert body["status"]["privacyStatus"] == "unlisted"
+
+
+@pytest.mark.parametrize(
+    ("write", "resource", "args", "expected"),
+    [
+        (create_playlist, "playlists", ("New",), "PLnew123"),
+        (create_playlist_raw, "playlists", ("New",), "PLnew123"),
+        (add_video_to_playlist, "playlistItems", ("PL1", "vid"), "PLI123"),
+        (add_video_to_playlist_raw, "playlistItems", ("PL1", "vid"), "PLI123"),
+    ],
+)
+def test_quota_save_failure_never_repeats_insert(
+    mock_youtube_client: MagicMock,
+    write: Callable[..., str],
+    resource: str,
+    args: tuple[str, ...],
+    expected: str,
+) -> None:
+    config = Config(channel_id="UC1", oauth=OAuthConfig(client_id="id", client_secret="secret"))
+    manager = ProjectManager(config)
+    quota.get_tracker().on_record = manager.record_quota
+    with (
+        patch.object(manager, "_save_state", side_effect=[OSError("disk full"), None]),
+        patch("ytrix.quota.logger.warning") as warn,
+        patch("ytrix.api.time.sleep"),
+    ):
+        assert write(mock_youtube_client, *args) == expected
+
+    warn.assert_called_once()
+    getattr(mock_youtube_client, resource)().insert().execute.assert_called_once_with()
+    assert manager.current_state.quota_used == quota.get_tracker().used == 50
 
 
 class TestUpdatePlaylist:
@@ -122,6 +159,13 @@ class TestRemoveVideoFromPlaylist:
 
 class TestListMyPlaylists:
     """Tests for list_my_playlists function."""
+
+    def test_own_playlists_use_authenticated_account(self, mock_client: MagicMock) -> None:
+        mock_client.playlists().list().execute.return_value = {"items": []}
+        assert list_my_playlists(mock_client) == []
+        mock_client.playlists().list.assert_called_with(
+            part="snippet,status", mine=True, maxResults=50, pageToken=None
+        )
 
     def test_returns_playlists(self, mock_client: MagicMock) -> None:
         """Returns list of playlists."""

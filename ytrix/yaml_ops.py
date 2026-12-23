@@ -1,6 +1,7 @@
 """YAML serialization and diff operations."""
 # this_file: ytrix/yaml_ops.py
 
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -40,29 +41,38 @@ def diff_playlists(old: Playlist, new: Playlist) -> dict[str, Any]:
     """Compare two playlist states and return changes."""
     changes: dict[str, Any] = {}
 
-    if old.title != new.title:
-        changes["title"] = {"old": old.title, "new": new.title}
-    if old.description != new.description:
-        changes["description"] = {"old": old.description, "new": new.description}
-    if old.privacy != new.privacy:
-        changes["privacy"] = {"old": old.privacy, "new": new.privacy}
+    for name in ("title", "description", "privacy"):
+        if name in new.given_fields and getattr(old, name) != getattr(new, name):
+            changes[name] = {"old": getattr(old, name), "new": getattr(new, name)}
 
-    if not new.videos_specified:
+    if "videos" not in new.given_fields:
         return changes
 
-    # Video changes
     old_ids = [v.id for v in old.videos]
     new_ids = [v.id for v in new.videos]
+    needed = Counter(new_ids)
+    kept, removed = [], []
+    for vid in old_ids:
+        if needed[vid]:
+            kept.append(vid)
+            needed[vid] -= 1
+        else:
+            removed.append(vid)
 
-    removed = [vid for vid in old_ids if vid not in new_ids]
-    added = [vid for vid in new_ids if vid not in old_ids]
-    reordered = old_ids != new_ids and not (removed or added)
+    # Inserts append. Match existing copies first to avoid unnecessary moves.
+    available = Counter(kept)
+    added = []
+    for vid in new_ids:
+        if available[vid]:
+            available[vid] -= 1
+        else:
+            added.append(vid)
 
-    if removed:
-        changes["videos_removed"] = removed
     if added:
         changes["videos_added"] = added
-    if reordered:
+    if removed:
+        changes["videos_removed"] = removed
+    if kept + added != new_ids:
         changes["videos_reordered"] = True
 
     return changes

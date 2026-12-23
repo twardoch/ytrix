@@ -61,8 +61,9 @@ class Playlist:
     description: str = ""
     privacy: str = "public"  # public, unlisted, private
     videos: list[Video] = field(default_factory=list)
-    # False for metadata-only YAML, where a missing list must not read as "remove everything"
-    videos_specified: bool = field(default=True, repr=False, compare=False)
+    given_fields: frozenset[str] = field(
+        default=frozenset({"title", "description", "privacy", "videos"}), repr=False, compare=False
+    )
 
     def to_dict(self, include_videos: bool = True) -> dict[str, Any]:
         """Convert to a dictionary for YAML serialization.
@@ -70,32 +71,27 @@ class Playlist:
         Set include_videos=False to get just the playlist metadata without
         dumping the entire video list.
         """
-        d: dict[str, Any] = {
-            "id": self.id,
-            "title": self.title,
-            "description": self.description,
-            "privacy": self.privacy,
-        }
-        if include_videos and self.videos:
+        d: dict[str, Any] = {"id": self.id}
+        for name in ("title", "description", "privacy"):
+            if name in self.given_fields:
+                d[name] = getattr(self, name)
+        if include_videos and "videos" in self.given_fields:
             d["videos"] = [v.to_dict() for v in self.videos]
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Playlist":
-        """Reconstruct a Playlist from a YAML dictionary.
-
-        Fills missing fields with defaults, and remembers whether videos were listed at all.
-        """
-        videos = []
-        if "videos" in data:
-            videos = [Video.from_dict(v, i) for i, v in enumerate(data["videos"] or [])]
+        """Read a YAML playlist, preserving which fields the user supplied."""
+        videos = data.get("videos", [])
+        if not isinstance(videos, list):
+            raise ValueError(f"Playlist {data['id']}: videos must be a list")
         return cls(
             id=data["id"],
-            title=data["title"],
+            title=data.get("title", ""),
             description=data.get("description", ""),
             privacy=data.get("privacy", "public"),
-            videos=videos,
-            videos_specified="videos" in data,
+            videos=[Video.from_dict(v, i) for i, v in enumerate(videos)],
+            given_fields=frozenset(data),
         )
 
 

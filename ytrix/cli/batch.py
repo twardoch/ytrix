@@ -1,7 +1,7 @@
 """YouTube batch commands."""
 # this_file: ytrix/cli/batch.py
 
-from collections import deque
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -24,7 +24,7 @@ from ytrix.journal import (
     update_task,
 )
 from ytrix.logging import logger
-from ytrix.models import Playlist, Video, playlist_url
+from ytrix.models import Playlist, playlist_url
 from ytrix.projects import get_project_manager
 from ytrix.quota import (
     QuotaEstimate,
@@ -101,6 +101,7 @@ class BatchCLI(BaseCLI):
         console.print(f"  [green]Completed: {summary['completed']}[/green]")
         console.print(f"  [blue]Skipped: {summary['skipped']}[/blue]")
         console.print(f"  [yellow]Pending: {summary['pending']}[/yellow]")
+        console.print(f"  [yellow]In progress: {summary['in_progress']}[/yellow]")
         console.print(f"  [red]Failed: {summary['failed']}[/red]")
 
         # Show failed tasks with errors
@@ -115,7 +116,11 @@ class BatchCLI(BaseCLI):
 
         # Show pending tasks if pending_only
         if pending_only:
-            pending = [t for t in filtered_tasks if t.status == TaskStatus.PENDING]
+            pending = [
+                t
+                for t in filtered_tasks
+                if t.status in (TaskStatus.PENDING, TaskStatus.IN_PROGRESS)
+            ]
             if pending:
                 console.print()
                 console.print("[bold yellow]Pending tasks:[/bold yellow]")
@@ -136,7 +141,7 @@ class BatchCLI(BaseCLI):
             - Skips playlists that already exist with identical videos
             - Updates existing playlists if >75% videos match
             - Journals progress for resume across sessions
-            - Retries failed operations with exponential backoff
+            - Resumes incomplete copies after temporary errors
 
         Args:
             file_path: Text file with playlist URLs/IDs (one per line)
@@ -173,7 +178,11 @@ class BatchCLI(BaseCLI):
 
         self._execute_batch(config, journal, pending_tasks, source_playlists)
         summary = get_journal_summary(journal)
-        if summary["pending"] == 0 and summary["failed"] == 0:
+        skipped = [vid for task in journal.tasks for vid in task.skipped_video_ids]
+        summary["videos_skipped"] = len(skipped)
+        if skipped and not self._json:
+            console.print(f"[yellow]Skipped {len(skipped)} videos: {', '.join(skipped)}[/yellow]")
+        if not get_pending_tasks(journal):
             clear_journal()
             if not self._json:
                 console.print("[green]Batch complete![/green]")
@@ -181,9 +190,9 @@ class BatchCLI(BaseCLI):
             if not self._json:
                 console.print(
                     f"[yellow]Batch incomplete: {summary['pending']} pending, "
-                    f"{summary['failed']} failed[/yellow]"
+                    f"{summary['in_progress']} in progress, {summary['failed']} failed[/yellow]"
                 )
-                console.print("Use --resume to continue after quota resets at midnight PT")
+                console.print("Use --resume to continue when the issue is resolved")
 
         if self._json:
             return self._output(
@@ -222,22 +231,25 @@ class BatchCLI(BaseCLI):
         if resume and self._should_print:
             console.print("[yellow]No journal found, starting fresh[/yellow]")
 
-        lines = read_playlist_lines(path)
+        lines = dict.fromkeys(read_playlist_lines(path))
 
         if self._should_print:
             console.print(f"[blue]Extracting {len(lines)} source playlists...[/blue]")
 
-        source_playlists = []
+        sources: dict[str, Playlist] = {}
         for line in lines:
             try:
                 playlist = extractor.extract_playlist(line)
-                source_playlists.append(playlist)
+                if playlist.id in sources:
+                    continue
+                sources[playlist.id] = playlist
                 if self._should_print:
                     console.print(f"  {playlist.title}: {len(playlist.videos)} videos")
             except Exception as e:
                 if self._should_print:
                     console.print(f"[yellow]Skipped {line}: {e}[/yellow]")
 
+        source_playlists = list(sources.values())
         if not source_playlists:
             raise ValueError("No valid playlists found")
 
@@ -327,67 +339,53 @@ class BatchCLI(BaseCLI):
         source_by_id = {p.id: p for p in source_playlists}
         handler = BatchOperationHandler(max_consecutive_errors=3)
 
-        # An interrupted task goes back to the front after a project switch. The number of
-        # switches per task is capped, because a rate-limited project recovers after a minute.
-        queue = deque(pending_tasks)
-        switches_left = dict.fromkeys(source_by_id, len(config.get_project_names()))
-        while queue:
-            task = queue.popleft()
-            source_playlist = source_by_id.get(task.source_playlist_id)
-            if not source_playlist:
+        for task in pending_tasks:
+            source = source_by_id.get(task.source_playlist_id)
+            if source is None:
                 continue
 
-            update_task(journal, task.source_playlist_id, status=TaskStatus.IN_PROGRESS)
+            switches_left = len(config.get_project_names())
+            while True:
+                error = self._copy_batch_playlist(journal, source, task)
+                if error is None:
+                    update_task(journal, source.id, status=TaskStatus.COMPLETED)
+                    handler.on_success()
+                    self._manager.on_success()
+                    if not self._json:
+                        assert task.target_playlist_id is not None
+                        url = playlist_url(task.target_playlist_id, www=False)
+                        message = (
+                            f"Updated: {url} (+{task.videos_added} videos)"
+                            if task.match_type == "partial"
+                            else f"Created: {url}"
+                        )
+                        console.print(f"[green]{message}[/green]")
+                    break
 
-            try:
-                updating = task.match_type == "partial" and bool(task.match_playlist_id)
-                # A target recorded earlier means a previous attempt created it but was interrupted
-                target_id, added = self._copy_batch_playlist(
-                    config,
-                    journal,
-                    source_playlist,
-                    task.match_playlist_id if updating else task.target_playlist_id,
-                )
-                update_task(
-                    journal,
-                    task.source_playlist_id,
-                    status=TaskStatus.COMPLETED,
-                    target_playlist_id=target_id,
-                    videos_added=added,
-                )
-                handler.on_success()
-                self._manager.on_success()
-                if not self._json:
-                    url = playlist_url(target_id, www=False)
-                    message = f"Updated: {url} (+{added} videos)" if updating else f"Created: {url}"
-                    console.print(f"[green]{message}[/green]")
-            except Exception as e:
-                action = handler.handle_error(task.source_playlist_id, e)
-                api_error = handler.last_error
-                assert api_error is not None
-                if self._rotate_batch_project(config, api_error.category):
-                    update_task(journal, task.source_playlist_id, status=TaskStatus.PENDING)
-                    handler.consecutive_errors = 0
-                    # Safe to repeat: the target is in the journal, so only missing videos are added
-                    if switches_left[task.source_playlist_id] > 0:
-                        switches_left[task.source_playlist_id] -= 1
-                        queue.appendleft(task)
+                category = classify_error(error).category
+                if switches_left and self._rotate_batch_project(config, category):
+                    switches_left -= 1
+                    update_task(journal, source.id, status=TaskStatus.PENDING)
                     continue
 
+                action = handler.handle_error(source.id, error)
                 update_task(
                     journal,
-                    task.source_playlist_id,
+                    source.id,
                     status=TaskStatus.FAILED,
-                    error=str(e),
-                    error_category=api_error.category.name,
+                    error=str(error),
+                    error_category=category.name,
                     increment_retry=True,
                 )
                 if not self._json:
-                    display_error(api_error)
-
-                if action == BatchAction.STOP_ALL:
-                    # Batch must stop - quota exhausted or too many errors
-                    break
+                    assert handler.last_error is not None
+                    if handler.last_error.retryable:
+                        handler.last_error.retryable = False
+                        handler.last_error.user_action = "Use --resume to retry this task later."
+                    display_error(handler.last_error)
+                if action == BatchAction.STOP_ALL or category == api.ErrorCategory.RATE_LIMITED:
+                    return
+                break
 
     def _rotate_batch_project(self, config: Config, category: api.ErrorCategory) -> bool:
         manager = self._manager
@@ -410,71 +408,74 @@ class BatchCLI(BaseCLI):
         return True
 
     def _copy_batch_playlist(
-        self, config: Config, journal: Journal, source: Playlist, target_id: str | None
-    ) -> tuple[str, int]:
-        updating = target_id is not None
-        if not self._json:
-            action = "Updating" if updating else "Creating"
-            console.print(f"[blue]{action}: {source.title}[/blue]")
-
-        # Ask the API, not yt-dlp: a cached or lagging list would add videos twice
-        existing_ids: set[str] = set()
-        if target_id is not None:
-            existing_ids = {v.id for v in api.get_playlist_videos(self._batch_client, target_id)}
-        attempts = len(config.get_project_names()) if config.is_multi_project else 1
-
-        manager = self._manager
-        assert manager is not None
-
-        def write_with_rotation(item: Video | None = None) -> str | None:
-            """Retry only rate limits here. The batch handles quota exhaustion."""
-            for _ in range(attempts):
-                try:
-                    if item is None:
-                        result = api.create_playlist_raw(
-                            self._batch_client, source.title, source.description
-                        )
-                    else:
-                        assert target_id is not None
-                        api.add_video_to_playlist_raw(self._batch_client, target_id, item.id)
-                        result = target_id
-                    manager.on_success()
-                    return result
-                except Exception as error:
-                    category = classify_error(error).category
-                    if (
-                        category == api.ErrorCategory.RATE_LIMITED
-                        and config.is_multi_project
-                        and manager.handle_rate_limited()
-                    ):
-                        self._batch_client = manager.get_client()
-                        if not self._json:
-                            reason = (
-                                "rate limit on create_playlist" if item is None else "rate limit"
-                            )
-                            console.print(
-                                f"[yellow]Switched to '{manager.current_project.name}' "
-                                f"({reason})[/yellow]"
-                            )
-                        continue
-                    if item is None or category == api.ErrorCategory.QUOTA_EXCEEDED:
-                        raise
-                    logger.warning("Failed to add {}: {}", item.id, error)
-                    break
-            return None
-
+        self, journal: Journal, source: Playlist, task: Task
+    ) -> Exception | None:
+        """Return remote errors for rotation. Local checkpoint failures must abort immediately."""
+        partial = task.match_type == "partial"
+        target_id = task.match_playlist_id if partial else task.target_playlist_id
+        existing: Counter[str] = Counter()
+        task.error = task.error_category = None
         if target_id is None:
-            target_id = write_with_rotation()
-            if target_id is None:
-                raise RuntimeError("Failed to create playlist after project rotation")
-            # Record it before adding videos, so an interrupted copy is continued, not duplicated
-            update_task(journal, source.id, target_playlist_id=target_id)
+            if task.create_started or task.status == TaskStatus.IN_PROGRESS:
+                task.create_started = True
+                try:
+                    owned = api.list_my_playlists(self._batch_client)
+                except Exception as error:
+                    return error
+                urls = [playlist_url(p.id) for p in owned if p.title == task.source_title]
+                if urls:
+                    return ValueError(
+                        f"Check {' '.join(urls)} before retrying. "
+                        "If it is a stray copy, delete it and resume, or remove the source "
+                        "from the input and start a fresh batch."
+                    )
 
-        added = 0
-        with Progress(console=console, disable=updating or not self._should_print) as progress:
-            task = progress.add_task("Adding videos...", total=len(source.videos))
+            task.source_title = source.title
+            task.create_started = True
+            update_task(journal, source.id, status=TaskStatus.IN_PROGRESS)
+            try:
+                target_id = api.create_playlist_raw(
+                    self._batch_client, source.title, source.description
+                )
+            except Exception as error:
+                status = classify_error(error).status_code
+                task.create_started = status is None or status >= 500
+                return error
+            task.create_started = False
+        else:
+            try:
+                videos = api.get_playlist_videos(self._batch_client, target_id)
+            except Exception as error:
+                return error
+            existing.update(v.id for v in videos)
+
+        update_task(journal, source.id, status=TaskStatus.IN_PROGRESS, target_playlist_id=target_id)
+        skipped = set(task.skipped_video_ids)
+        with Progress(console=console, disable=partial or not self._should_print) as progress:
+            bar = progress.add_task("Adding videos...", total=len(source.videos))
             for video in source.videos:
-                if video.id not in existing_ids and write_with_rotation(video) is not None:
-                    added += 1
-                progress.advance(task)
-        return target_id, added
+                progress.advance(bar)
+                if video.id in skipped:
+                    continue
+                if existing[video.id]:
+                    if not partial:
+                        existing[video.id] -= 1
+                    continue
+                try:
+                    api.add_video_to_playlist_raw(self._batch_client, target_id, video.id)
+                except Exception as error:
+                    if classify_error(error).category not in (
+                        api.ErrorCategory.NOT_FOUND,
+                        api.ErrorCategory.PERMISSION_DENIED,
+                        api.ErrorCategory.INVALID_REQUEST,
+                    ):
+                        return error
+                    logger.warning("Skipped video {}: {}", video.id, error)
+                    skipped.add(video.id)
+                    task.skipped_video_ids.append(video.id)
+                    update_task(journal, source.id)
+                    continue
+                task.videos_added += 1
+                if partial:
+                    existing[video.id] += 1
+        return None

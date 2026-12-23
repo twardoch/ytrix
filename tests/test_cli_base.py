@@ -6,9 +6,11 @@ from unittest.mock import patch
 
 import pytest
 
+from ytrix import quota
 from ytrix.__main__ import YtrixCLI, _bind_boolean_flags, main
 from ytrix.cli.base import read_playlist_lines
-from ytrix.config import Config, ProjectConfig
+from ytrix.config import Config, OAuthConfig, ProjectConfig
+from ytrix.projects import get_project_manager
 
 
 class TestCLIEntryPoint:
@@ -221,6 +223,28 @@ def test_single_projects_entry_uses_its_own_credentials(monkeypatch):
     client = object()
     monkeypatch.setattr("ytrix.projects.ProjectManager.get_client", lambda _self: client)
     assert YtrixCLI()._get_youtube_client(config) is client
+
+
+def test_mixed_config_prefers_legacy_without_charging_backup() -> None:
+    config = Config(
+        channel_id="UC1",
+        oauth=OAuthConfig(client_id="legacy", client_secret="s"),
+        projects=[ProjectConfig(name="backup", client_id="backup", client_secret="s")],
+    )
+    manager = get_project_manager(config)
+    with (
+        patch.object(manager, "get_client") as named,
+        patch("ytrix.api.get_youtube_client") as legacy,
+    ):
+        cli = YtrixCLI(project="backup", quota_group="other")
+        assert cli._get_youtube_client(config) is named.return_value
+        quota.record_quota("playlists.list")
+        assert YtrixCLI(quota_group="default")._get_youtube_client(config) is named.return_value
+        quota.record_quota("playlists.list")
+        assert YtrixCLI()._get_youtube_client(config) is legacy.return_value
+        quota.record_quota("playlists.insert")
+    assert quota.get_tracker().used == 52
+    assert manager.get_state("backup").quota_used == 2
 
 
 def test_playlist_file_ignores_indented_comments(tmp_path):

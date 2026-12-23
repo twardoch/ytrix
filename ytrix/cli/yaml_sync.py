@@ -1,11 +1,12 @@
 """YouTube yaml sync commands."""
 # this_file: ytrix/cli/yaml_sync.py
 
+from collections import Counter
 from typing import Any
 
 from rich.progress import Progress
 
-from ytrix import api, extractor, yaml_ops
+from ytrix import api, yaml_ops
 from ytrix.cli.base import BaseCLI, console
 from ytrix.config import load_config
 from ytrix.logging import logger
@@ -28,32 +29,32 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> li
             privacy=new_pl.privacy if "privacy" in changes else None,
         )
 
-    # Handle video removals
+    failed = []
+    for vid_id in changes.get("videos_added", []):
+        try:
+            api.add_video_to_playlist(client, new_pl.id, vid_id)
+            logger.debug("Added video {}", vid_id)
+        except Exception as e:
+            logger.warning("Failed to add video {}: {}", vid_id, e)
+            failed.append(vid_id)
+
+    if failed:
+        return failed
+
     if "videos_removed" in changes:
         items = api.get_playlist_items(client, new_pl.id)
-        item_by_video = {item.video_id: item for item in items}
-        for vid_id in changes["videos_removed"]:
-            if vid_id in item_by_video:
-                api.remove_video_from_playlist(client, item_by_video[vid_id].item_id)
-                logger.debug("Removed video {}", vid_id)
+        # A duplicate may already have disappeared since the diff.
+        current = Counter(item.video_id for item in items)
+        wanted = Counter(v.id for v in new_pl.videos)
+        surplus = (current - wanted) & Counter(changes["videos_removed"])
+        for item in reversed(items):
+            if surplus[item.video_id]:
+                api.remove_video_from_playlist(client, item.item_id)
+                surplus[item.video_id] -= 1
 
-    # Handle video additions
-    failed = []
-    if "videos_added" in changes:
-        for vid_id in changes["videos_added"]:
-            try:
-                api.add_video_to_playlist(client, new_pl.id, vid_id)
-                logger.debug("Added video {}", vid_id)
-            except Exception as e:
-                logger.warning("Failed to add video {}: {}", vid_id, e)
-                failed.append(vid_id)
-
-    # Handle reordering (after adds/removes)
-    if "videos_reordered" in changes and new_pl.videos:
-        new_order = [v.id for v in new_pl.videos]
-        api.reorder_playlist_videos(client, new_pl.id, new_order)
-        logger.debug("Reordered playlist videos")
-    return failed
+    if "videos_reordered" in changes:
+        api.reorder_playlist_videos(client, new_pl.id, [v.id for v in new_pl.videos])
+    return []
 
 
 class YamlSyncCLI(BaseCLI):
@@ -66,7 +67,7 @@ class YamlSyncCLI(BaseCLI):
 
         Args:
             output: Output file path
-            details: Include video details in export
+            details: Read current membership via the API (1 unit per page of up to 50 items)
 
         Example:
             ytrix mlists2yaml
@@ -82,24 +83,11 @@ class YamlSyncCLI(BaseCLI):
             console.print(f"Found {len(playlists)} playlists")
 
         if details:
-            # Use yt-dlp to avoid API quota, fall back to API for private playlists
-            if self._json:
+            with Progress(console=console, disable=not self._should_print) as progress:
+                task = progress.add_task("Fetching video details...", total=len(playlists))
                 for playlist in playlists:
-                    try:
-                        extracted = extractor.extract_playlist(playlist.id)
-                        playlist.videos = extracted.videos
-                    except Exception:
-                        playlist.videos = api.get_playlist_videos(client, playlist.id)
-            else:
-                with Progress(console=console, disable=(self._json or self._quiet)) as progress:
-                    task = progress.add_task("Fetching video details...", total=len(playlists))
-                    for playlist in playlists:
-                        try:
-                            extracted = extractor.extract_playlist(playlist.id)
-                            playlist.videos = extracted.videos
-                        except Exception:
-                            playlist.videos = api.get_playlist_videos(client, playlist.id)
-                        progress.advance(task)
+                    playlist.videos = api.get_playlist_videos(client, playlist.id)
+                    progress.advance(task)
 
         # With --json-output, print JSON and skip file
         if self._json:
@@ -125,10 +113,10 @@ class YamlSyncCLI(BaseCLI):
             ytrix yaml2mlists playlists.yaml --dry-run
             ytrix yaml2mlists playlists.yaml
         """
+        new_playlists = yaml_ops.load_yaml(file_path)
         config = load_config()
         client = self._get_youtube_client(config)
 
-        new_playlists = yaml_ops.load_yaml(file_path)
         if not self._json:
             console.print(f"[blue]Processing {len(new_playlists)} playlists...[/blue]")
 
@@ -139,26 +127,31 @@ class YamlSyncCLI(BaseCLI):
                 # Get current state
                 current = api.get_playlist_with_videos(client, new_pl.id)
                 changes = yaml_ops.diff_playlists(current, new_pl)
+                title = new_pl.title if "title" in new_pl.given_fields else current.title
 
                 result: dict[str, Any] = {
                     "playlist_id": new_pl.id,
-                    "title": new_pl.title,
+                    "title": title,
                     "changes": changes,
                     "applied": False,
                 }
 
                 if not changes:
                     if not self._json:
-                        console.print(f"  {new_pl.title}: no changes")
+                        console.print(f"  {title}: no changes")
                     results.append(result)
                     continue
 
                 if not self._json:
-                    console.print(f"  {new_pl.title}:")
+                    console.print(f"  {title}:")
                     for key, val in changes.items():
                         console.print(f"    {key}: {val}")
 
                 if dry_run:
+                    if "videos_reordered" in changes:
+                        result["video_order"] = [v.id for v in new_pl.videos]
+                        if not self._json:
+                            console.print(f"    video_order: {result['video_order']}")
                     results.append(result)
                     continue
 
@@ -166,6 +159,12 @@ class YamlSyncCLI(BaseCLI):
                 result["applied"] = not failed
                 if failed:
                     result["videos_failed"] = failed
+                    if "videos_removed" in changes:
+                        result["removals_skipped"] = changes["videos_removed"]
+                        if not self._json:
+                            console.print(
+                                "[yellow]Skipped removals because additions failed[/yellow]"
+                            )
                     if not self._json:
                         console.print(f"[yellow]Could not add: {', '.join(failed)}[/yellow]")
                 results.append(result)
@@ -192,6 +191,8 @@ class YamlSyncCLI(BaseCLI):
 
         if dry_run:
             console.print("[yellow]Dry run - no changes applied[/yellow]")
+        elif any("videos_failed" in r or "error" in r for r in results):
+            console.print("[red]Some edits failed[/red]")
         else:
             console.print("[green]Done[/green]")
         return None
@@ -212,26 +213,7 @@ class YamlSyncCLI(BaseCLI):
 
         playlist_id = extract_playlist_id(url_or_id)
 
-        # Get playlist metadata from API (need privacy status)
-        response = client.playlists().list(part="snippet,status", id=playlist_id).execute()
-        if not response["items"]:
-            raise ValueError(f"Playlist not found: {playlist_id}")
-        item = response["items"][0]
-
-        # Try yt-dlp for videos (no API quota), fall back to API for private playlists
-        try:
-            extracted = extractor.extract_playlist(playlist_id)
-            videos = extracted.videos
-        except Exception:
-            videos = api.get_playlist_videos(client, playlist_id)
-
-        playlist = Playlist(
-            id=playlist_id,
-            title=item["snippet"]["title"],
-            description=item["snippet"].get("description", ""),
-            privacy=item["status"]["privacyStatus"],
-            videos=videos,
-        )
+        playlist = api.get_playlist_with_videos(client, playlist_id)
 
         if self._json:
             return self._output({"playlist": playlist.to_dict(include_videos=True)})

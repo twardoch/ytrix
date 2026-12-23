@@ -3,6 +3,7 @@
 
 import json
 import time
+from collections import defaultdict, deque
 from dataclasses import dataclass
 from enum import Enum, auto
 from typing import Any
@@ -545,8 +546,9 @@ def remove_video_from_playlist(client: Resource, playlist_item_id: str) -> None:
     record_quota("playlistItems.delete")
 
 
-def list_my_playlists(client: Resource, channel_id: str) -> list[Playlist]:
-    """List all playlists for a channel."""
+def list_my_playlists(client: Resource, channel_id: str | None = None) -> list[Playlist]:
+    """List playlists for the given channel or, by default, the authenticated owner."""
+    owner = {"mine": True} if channel_id is None else {"channelId": channel_id}
     playlists = []
     page_token = None
 
@@ -555,7 +557,7 @@ def list_my_playlists(client: Resource, channel_id: str) -> list[Playlist]:
             client.playlists()
             .list(
                 part="snippet,status",
-                channelId=channel_id,
+                **owner,
                 maxResults=50,
                 pageToken=page_token,
             )
@@ -693,22 +695,16 @@ def reorder_playlist_videos(client: Resource, playlist_id: str, new_video_order:
         playlist_id: Playlist to reorder
         new_video_order: List of video IDs in desired order
     """
-    # Get current items with their API IDs
     current_items = get_playlist_items(client, playlist_id)
-    item_by_video = {item.video_id: item for item in current_items}
+    by_video: defaultdict[str, deque[PlaylistItem]] = defaultdict(deque)
+    for item in current_items:
+        by_video[item.video_id].append(item)
 
-    # Move each video to its target position
     for target_pos, video_id in enumerate(new_video_order):
-        if video_id not in item_by_video:
-            continue  # Video not in playlist, skip
-        item = item_by_video[video_id]
-        if item.position != target_pos:
+        if not by_video[video_id]:
+            continue
+        item = by_video[video_id].popleft()
+        position = current_items.index(item)
+        if position != target_pos:
             update_playlist_item_position(client, playlist_id, item.item_id, video_id, target_pos)
-            # Update our local tracking (items shift after move)
-            for other in current_items:
-                if other.video_id != video_id:
-                    if item.position < other.position <= target_pos:
-                        other.position -= 1
-                    elif target_pos <= other.position < item.position:
-                        other.position += 1
-            item.position = target_pos
+            current_items.insert(target_pos, current_items.pop(position))

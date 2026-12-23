@@ -22,9 +22,9 @@ client_secret = "your-client-secret"
 | Key                     | Type   | Required             | Description                                |
 | ----------------------- | ------ | -------------------- | ------------------------------------------ |
 | `channel_id`            | string | Yes                  | Your YouTube channel ID (starts with `UC`) |
-| `[oauth].client_id`     | string | Yes (single project) | OAuth 2.0 Desktop client ID                |
-| `[oauth].client_secret` | string | Yes (single project) | OAuth 2.0 Desktop client secret            |
-| `[[projects]]`          | array  | No                   | Multiple GCP projects for quota rotation   |
+| `[oauth].client_id`     | string | Without projects     | OAuth 2.0 Desktop client ID                |
+| `[oauth].client_secret` | string | Without projects     | OAuth 2.0 Desktop client secret            |
+| `[[projects]]`          | array  | No                   | Named GCP projects for quota rotation      |
 
 ## Multi-Project Setup
 
@@ -58,12 +58,22 @@ priority      = 0
 | `quota_group`   | string | Group name for context switching            |
 | `priority`      | int    | Lower = preferred; 0 is highest             |
 
+### Credential selection
+
+1. `--project` selects a named project, even if `--quota-group` is also present.
+2. `--quota-group` selects an available project in the group.
+3. Without either flag, two or more named projects use the project manager. Otherwise `[oauth]` takes precedence. A lone named project is used when `[oauth]` is absent.
+
+With one named backup and `[oauth]`, legacy calls count towards session usage and leave the backup's quota untouched. In a mixed configuration, a named project called `default` uses `tokens/default.json` separately from the legacy `token.json`. The named project may require sign-in again.
+
 ### Context Switching
 
-ytrix switches to another project in the same `quota_group` when:
+During batch copies, ytrix switches to another project in the same `quota_group` when:
 
 - Daily quota is exhausted (HTTP 403 `quotaExceeded`)
-- Rate limits persist after retries (HTTP 429)
+- YouTube rate limits the current project (HTTP 429)
+
+Both paths skip exhausted projects and those in their 60-second cooldown. Each task allows at most one switch per configured project in a run. If no switch is possible, the batch stops for later resume.
 
 **Important**: Do NOT use multiple projects to bypass quota limits for one use case — this violates Google's ToS. Request higher quota via the [YouTube API quota extension form](https://support.google.com/youtube/contact/yt_api_form).
 

@@ -89,6 +89,8 @@ class TestTask:
         assert task.retry_count == 2
         assert task.match_type == "exact"
         assert task.error_category == "QUOTA_EXCEEDED"
+        assert not task.create_started
+        assert task.skipped_video_ids == []
 
 
 class TestJournal:
@@ -130,24 +132,59 @@ class TestJournalPersistence:
         journal = Journal(
             batch_id="test_batch",
             created_at="2024-01-01",
-            tasks=[Task(source_playlist_id="PL1", source_title="Test")],
+            tasks=[
+                Task("PL1", "Test", create_started=True),
+                Task("PL2", "Copy", skipped_video_ids=["A"]),
+            ],
         )
         save_journal(journal)
 
         loaded = load_journal()
         assert loaded is not None
         assert loaded.batch_id == "test_batch"
-        assert len(loaded.tasks) == 1
+        assert loaded.tasks == journal.tasks
+        assert (temp_journal_dir / "journal.json").stat().st_mode & 0o777 == 0o600
 
     def test_load_returns_none_when_missing(self, temp_journal_dir: Path) -> None:
         """Returns None when journal file doesn't exist."""
         assert load_journal() is None
 
-    def test_load_returns_none_on_invalid_json(self, temp_journal_dir: Path) -> None:
-        """Returns None on corrupted journal file."""
+    @pytest.mark.parametrize(
+        "contents", ['{"batch_id":', "[]", "{}", '{"batch_id":"b","created_at":"t","tasks":{}}']
+    )
+    def test_corrupt_journal_blocks_load_and_replacement(
+        self, temp_journal_dir: Path, contents: str
+    ) -> None:
+        """Only a missing journal can be treated as a fresh start on resume."""
         journal_path = temp_journal_dir / "journal.json"
-        journal_path.write_text("not valid json")
-        assert load_journal() is None
+        journal_path.write_text(contents)
+        with pytest.raises(ValueError) as error:
+            load_journal()
+        assert str(journal_path) in str(error.value)
+        with pytest.raises(ValueError, match="journal.json"):
+            create_journal([("PL2", "New")])
+        create_journal([("PL2", "Preview")], preview=True)
+        assert journal_path.read_text() == contents
+
+    @pytest.mark.parametrize("operation", ["json.dump", "os.replace"])
+    def test_interrupted_save_preserves_previous_journal(
+        self, temp_journal_dir: Path, operation: str
+    ) -> None:
+        journal = create_journal([("PL1", "Old")])
+        path = temp_journal_dir / "journal.json"
+        before = path.read_bytes()
+        with (
+            patch(operation, side_effect=OSError("disk full")),
+            pytest.raises(OSError, match="disk full"),
+        ):
+            update_task(journal, "PL1", target_playlist_id="PLnew")
+        assert path.read_bytes() == before
+        assert list(temp_journal_dir.iterdir()) == [path]
+
+    def test_fresh_batch_can_replace_valid_unfinished_journal(self, temp_journal_dir: Path) -> None:
+        create_journal([("PL1", "Old")])
+        new = create_journal([("PL2", "New")])
+        assert load_journal() == new
 
     def test_clear_journal(self, temp_journal_dir: Path) -> None:
         """Clears journal file."""
@@ -274,16 +311,19 @@ class TestGetPendingTasks:
         pending = get_pending_tasks(journal)
         assert len(pending) == 1
 
-    def test_excludes_failed_max_retries(self, temp_journal_dir: Path) -> None:
-        """Excludes failed tasks that have maxed retries."""
+    def test_explicit_resume_includes_repeated_failures(self, temp_journal_dir: Path) -> None:
+        """A previous run's retry budget cannot disable a later resume."""
         journal = create_journal([("PL1", "T1")])
-        update_task(journal, "PL1", status=TaskStatus.FAILED)
-        # Max retries is 3
         for _ in range(3):
-            update_task(journal, "PL1", increment_retry=True)
+            update_task(
+                journal,
+                "PL1",
+                status=TaskStatus.FAILED,
+                error_category="NETWORK_ERROR",
+                increment_retry=True,
+            )
 
-        pending = get_pending_tasks(journal)
-        assert len(pending) == 0
+        assert get_pending_tasks(journal) == journal.tasks
 
 
 class TestGetJournalSummary:

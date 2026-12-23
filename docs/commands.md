@@ -77,6 +77,10 @@ ytrix plists2mlists playlists.txt --dry-run   # Preview
 ytrix plists2mlists playlists.txt --resume    # Resume after interruption
 ```
 
+The first occurrence of each source playlist ID wins, even if different URLs point to it. New copies preserve repeated videos. Partial matches add each missing video ID once. On resume, ytrix reads the target through the API and adds only missing occurrences.
+
+Temporary failures and unavailable sources remain in the journal. The batch summary counts permanently skipped videos in `videos_skipped`. Each JSON task lists its `skipped_video_ids`. [Recovery steps](errors.md#batch-operation-failed-mid-way) cover interrupted creates and corrupt journals.
+
 ### Split a playlist by channel or year
 
 ```bash
@@ -101,6 +105,8 @@ ytrix mlist2yaml PLxxxxxx -o playlist.yaml
 ytrix yaml2mlist playlist.yaml
 ```
 
+`mlists2yaml --details` and `mlist2yaml` use the authenticated API for current membership. Allow one quota unit per page of up to 50 items for each playlist, including one request for an empty playlist, in addition to metadata reads. If any read fails, the output file stays untouched.
+
 ### YAML Format
 
 ```yaml
@@ -115,6 +121,10 @@ playlists:
         channel: "Channel Name"
         position: 0
 ```
+
+Supply the playlist ID and only the fields you want to edit. Omitted title, description, privacy and videos stay unchanged. A blank `videos:`, `null`, `false` or any other non-list value rejects the file before any edits. Use `videos: []` to remove every item.
+
+List order determines playback order, including repeated IDs. A dry run shows additions, removals and any final reorder. Import adds missing copies first, then removes surplus items and moves the remaining items into order. If any addition fails, earlier successful edits remain, and removals and reordering for that playlist are skipped. JSON reports `applied: false`, `videos_failed` and any `removals_skipped`.
 
 ## Subtitle / Transcript Extraction
 
@@ -136,7 +146,7 @@ output_folder/Playlist_Title/
 
 ## Error Recovery
 
-**Rate limits (429)**: Automatic exponential-backoff retry. With several projects configured, `plists2mlists` switches to another in the same quota group straight away.
+**Rate limits (429)**. Batch copies switch to an available project in the same group. If rotation stops, wait for the cooldown and use `--resume`.
 
 **Quota exhaustion (403)**: Resets at midnight Pacific Time. Resume with:
 

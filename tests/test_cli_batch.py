@@ -369,10 +369,9 @@ def test_rotation_budget_bounds_retries_after_cooldown(
         result = YtrixCLI(json_output=True, throttle=0).plists2mlists(path, resume=resume)
     task = journal.load_journal().tasks[0]
     assert result["tasks"] == [task.to_dict()]
-    if resume:
-        assert request.call_count == 3 and task.status == journal.TaskStatus.PENDING
-        assert task.target_playlist_id == "PLexisting"
-    else:
-        assert request.call_count == 2 and task.status == journal.TaskStatus.FAILED
-        assert "Failed to create playlist after project rotation" in task.error
+    assert request.call_count == 3
+    assert task.status == journal.TaskStatus.FAILED
+    assert task.error_category == "RATE_LIMITED"
+    assert not task.create_started
+    assert task.target_playlist_id == ("PLexisting" if resume else None)
     client.playlistItems().insert.assert_not_called()
