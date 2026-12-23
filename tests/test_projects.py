@@ -1,4 +1,5 @@
 """Tests for ytrix.projects module."""
+# this_file: tests/test_projects.py
 
 import json
 from collections.abc import Generator
@@ -12,7 +13,6 @@ from ytrix.projects import (
     ProjectManager,
     ProjectState,
     _create_proxied_http,
-    get_api_proxy_url,
     get_project_manager,
     reset_project_manager,
 )
@@ -28,36 +28,6 @@ def reset_manager_between_tests() -> Generator[None, None, None]:
 
 class TestApiProxy:
     """Tests for API proxy configuration."""
-
-    def test_get_api_proxy_url_when_all_vars_set(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Returns proxy URL when all environment variables are set."""
-        monkeypatch.setenv("WEBSHARE_PROXY_USER", "testuser")
-        monkeypatch.setenv("WEBSHARE_PROXY_PASS", "testpass")
-        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
-        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
-
-        result = get_api_proxy_url()
-        assert result == "http://testuser:testpass@proxy.example.com:8080"
-
-    def test_get_api_proxy_url_when_vars_missing(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Returns None when environment variables are not set."""
-        monkeypatch.delenv("WEBSHARE_PROXY_USER", raising=False)
-        monkeypatch.delenv("WEBSHARE_PROXY_PASS", raising=False)
-        monkeypatch.delenv("WEBSHARE_DOMAIN_NAME", raising=False)
-        monkeypatch.delenv("WEBSHARE_PROXY_PORT", raising=False)
-
-        result = get_api_proxy_url()
-        assert result is None
-
-    def test_get_api_proxy_url_when_partial_vars(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        """Returns None when only some environment variables are set."""
-        monkeypatch.setenv("WEBSHARE_PROXY_USER", "testuser")
-        monkeypatch.delenv("WEBSHARE_PROXY_PASS", raising=False)
-        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
-        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
-
-        result = get_api_proxy_url()
-        assert result is None
 
     def test_create_proxied_http_without_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Creates httplib2.Http without proxy when vars not set."""
@@ -182,15 +152,6 @@ class TestProjectManager:
             with pytest.raises(ValueError, match="not found"):
                 manager.select_project("nonexistent")
 
-    def test_record_quota(self, multi_project_config: Config, tmp_path: Path) -> None:
-        """Records quota usage for current project."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_project_config)
-            manager.record_quota(50)
-            assert manager.current_state.quota_used == 50
-            manager.record_quota(100)
-            assert manager.current_state.quota_used == 150
-
     def test_mark_exhausted(self, multi_project_config: Config, tmp_path: Path) -> None:
         """Marks current project as quota-exhausted."""
         with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
@@ -227,7 +188,8 @@ class TestProjectManager:
         """Quota state is saved to disk."""
         with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
             manager = ProjectManager(multi_project_config)
-            manager.record_quota(1000)
+            manager.current_state.quota_used = 1000
+            manager.select_project("main")
 
             # Check file was created
             state_path = tmp_path / "quota_state.json"
@@ -300,7 +262,7 @@ class TestProjectManager:
         """Returns status for all projects."""
         with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
             manager = ProjectManager(multi_project_config)
-            manager.record_quota(2000)
+            manager.current_state.quota_used = 2000
             summary = manager.status_summary()
             assert len(summary) == 2
             main = next(s for s in summary if s["name"] == "main")
@@ -760,19 +722,6 @@ class TestQuotaGroupHandling:
             assert personal1["priority"] == 0
             assert "environment" in personal1
 
-    def test_backwards_compat_deprecated_rotate_method(
-        self, multi_group_config: Config, tmp_path: Path
-    ) -> None:
-        """Deprecated rotate_on_quota_exceeded still works for backwards compat."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_group_config)
-            manager.select_project("personal-1")
-
-            # Old deprecated method should still work
-            success = manager.rotate_on_quota_exceeded()
-            assert success is True
-            assert manager.current_project.name == "personal-2"
-
 
 class TestRateLimitHandling:
     """Tests for rate limit handling and project rotation on 429 errors."""
@@ -928,71 +877,6 @@ class TestRateLimitHandling:
             # Success resets counter
             manager.on_success()
             assert manager.current_state.rate_limit_hits == 0
-
-    def test_rotate_project_round_robin(self, multi_project_config: Config, tmp_path: Path) -> None:
-        """rotate_project does round-robin rotation."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_project_config)
-            assert manager.current_project.name == "proj-1"
-
-            result = manager.rotate_project()
-            assert result is True
-            assert manager.current_project.name == "proj-2"
-
-            result = manager.rotate_project()
-            assert result is True
-            assert manager.current_project.name == "proj-3"
-
-    def test_rotate_project_skips_unavailable(
-        self, multi_project_config: Config, tmp_path: Path
-    ) -> None:
-        """rotate_project skips exhausted/cooldown projects."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_project_config)
-
-            # Exhaust proj-2
-            manager.select_project("proj-2")
-            manager.mark_exhausted()
-            manager.select_project("proj-1")
-
-            # Rotate should skip proj-2
-            result = manager.rotate_project()
-            assert result is True
-            assert manager.current_project.name == "proj-3"
-
-    def test_rotate_project_returns_false_with_single_project(self, tmp_path: Path) -> None:
-        """rotate_project returns False when only one project."""
-        config = Config(
-            channel_id="UC123",
-            oauth=OAuthConfig(client_id="id", client_secret="s"),
-        )
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(config)
-            result = manager.rotate_project()
-            assert result is False
-
-    def test_invalidate_client_clears_cache(
-        self, multi_project_config: Config, tmp_path: Path
-    ) -> None:
-        """invalidate_client clears the cached client."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_project_config)
-            manager._client = MagicMock()
-
-            manager.invalidate_client()
-            assert manager._client is None
-
-    def test_get_available_project_count(
-        self, multi_project_config: Config, tmp_path: Path
-    ) -> None:
-        """get_available_project_count returns correct count."""
-        with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
-            manager = ProjectManager(multi_project_config)
-            assert manager.get_available_project_count() == 3
-
-            # Exhaust one
-            manager.mark_exhausted()
-            assert manager.get_available_project_count() == 2
 
     def test_cooldown_expires_after_timeout(
         self, multi_project_config: Config, tmp_path: Path

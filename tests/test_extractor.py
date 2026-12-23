@@ -1,4 +1,5 @@
 """Tests for ytrix.extractor with mocked yt-dlp."""
+# this_file: tests/test_extractor.py
 
 from unittest.mock import MagicMock, patch
 
@@ -9,7 +10,6 @@ from ytrix.extractor import (
     extract_channel_playlists,
     extract_channel_playlists_with_videos,
     extract_playlist,
-    extract_video_metadata,
     get_playlist_video_ids,
     get_video_count,
 )
@@ -22,7 +22,7 @@ def clear_cache_before_test() -> None:
     cache.clear_cache()
 
 
-def _mock_ydl(return_value: dict) -> MagicMock:
+def _mock_ydl(return_value: dict[str, object] | None) -> MagicMock:
     """Create a mock YoutubeDL context manager that returns given data."""
     mock_ydl = MagicMock()
     mock_ydl.extract_info.return_value = return_value
@@ -110,54 +110,13 @@ class TestExtractPlaylist:
 
     def test_raises_on_none_result(self) -> None:
         """Raises RuntimeError when yt-dlp returns None."""
-        mock_ydl = _mock_ydl(None)  # type: ignore[arg-type]
+        mock_ydl = _mock_ydl(None)
 
         with (
             patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl),
             pytest.raises(RuntimeError, match="yt-dlp returned no info"),
         ):
             extract_playlist("PLbadid")
-
-
-class TestExtractVideoMetadata:
-    """Tests for extract_video_metadata function."""
-
-    def test_extracts_video_metadata(self) -> None:
-        """Extracts video title, channel, and upload_date."""
-        video_data = {
-            "id": "abc123",
-            "title": "Test Video",
-            "channel": "Test Channel",
-            "upload_date": "20231215",
-        }
-        mock_ydl = _mock_ydl(video_data)
-
-        with patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl):
-            video = extract_video_metadata("abc123")
-            assert video.id == "abc123"
-            assert video.title == "Test Video"
-            assert video.channel == "Test Channel"
-            assert video.upload_date == "20231215"
-            assert video.position == 0
-
-    def test_falls_back_to_uploader(self) -> None:
-        """Falls back to uploader if channel not present."""
-        video_data = {"id": "xyz", "title": "Test", "uploader": "Uploader Name"}
-        mock_ydl = _mock_ydl(video_data)
-
-        with patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl):
-            video = extract_video_metadata("xyz")
-            assert video.channel == "Uploader Name"
-
-    def test_raises_on_none_result(self) -> None:
-        """Raises RuntimeError when yt-dlp returns None."""
-        mock_ydl = _mock_ydl(None)  # type: ignore[arg-type]
-
-        with (
-            patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl),
-            pytest.raises(RuntimeError, match="yt-dlp returned no info"),
-        ):
-            extract_video_metadata("badid")
 
 
 class TestExtractChannelPlaylists:
@@ -221,7 +180,7 @@ class TestExtractChannelPlaylists:
 
     def test_raises_on_none_result(self) -> None:
         """Raises RuntimeError when yt-dlp returns None."""
-        mock_ydl = _mock_ydl(None)  # type: ignore[arg-type]
+        mock_ydl = _mock_ydl(None)
 
         with (
             patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl),
@@ -239,7 +198,7 @@ class TestExtractInfoRetry:
 
         call_count = 0
 
-        def create_mock(opts: dict) -> MagicMock:  # type: ignore[type-arg]
+        def create_mock(opts: dict[str, object]) -> MagicMock:
             nonlocal call_count
             call_count += 1
             mock = MagicMock()
@@ -321,22 +280,6 @@ class TestCacheHitPaths:
         assert result.title == "Cached Playlist"
         assert len(result.videos) == 1
         # yt-dlp should NOT have been called
-        mock_ydl.extract_info.assert_not_called()
-
-    def test_extract_video_uses_cache(self) -> None:
-        """Returns cached video without calling yt-dlp."""
-        from ytrix.models import Video
-
-        # Pre-populate cache
-        video = Video(id="vidcached", title="Cached Video", channel="Ch", position=0)
-        cache.cache_video(video)
-
-        mock_ydl = _mock_ydl({"should": "not be called"})
-        with patch("ytrix.extractor.YoutubeDL", return_value=mock_ydl):
-            result = extract_video_metadata("vidcached", use_cache=True)
-
-        assert result.id == "vidcached"
-        assert result.title == "Cached Video"
         mock_ydl.extract_info.assert_not_called()
 
     def test_extract_channel_playlists_uses_cache(self) -> None:
@@ -422,7 +365,7 @@ class TestExtractChannelPlaylistsWithVideos:
 
         call_count = 0
 
-        def create_mock(opts: dict) -> MagicMock:  # type: ignore[type-arg]
+        def create_mock(opts: dict[str, object]) -> MagicMock:
             nonlocal call_count
             call_count += 1
             mock = MagicMock()
@@ -456,7 +399,7 @@ class TestExtractChannelPlaylistsWithVideos:
 
         call_count = 0
 
-        def create_mock(opts: dict) -> MagicMock:  # type: ignore[type-arg]
+        def create_mock(opts: dict[str, object]) -> MagicMock:
             nonlocal call_count
             call_count += 1
             mock = MagicMock()

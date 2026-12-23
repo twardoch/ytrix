@@ -1,9 +1,11 @@
 """YouTube API quota tracking and estimation."""
+# this_file: ytrix/quota.py
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
+from typing import TypedDict
 from zoneinfo import ZoneInfo
 
 from ytrix.logging import logger
@@ -27,6 +29,16 @@ DAILY_QUOTA_LIMIT = 10_000
 
 # Pacific timezone (quota resets at midnight PT)
 PACIFIC_TZ = ZoneInfo("America/Los_Angeles")
+
+
+class QuotaSummary(TypedDict):
+    """Snapshot of session quota usage."""
+
+    used: int
+    remaining: int
+    limit: int
+    usage_percent: float
+    operations: dict[str, int]
 
 
 @dataclass
@@ -82,12 +94,7 @@ class QuotaTracker:
             return f"⚠️  Quota usage at {pct:.0f}% ({self.used:,}/{self.limit:,} units)"
         return None
 
-    def reset(self) -> None:
-        """Reset the tracker for a new day."""
-        self.used = 0
-        self.operations.clear()
-
-    def summary(self) -> dict[str, int | float | dict[str, int]]:
+    def summary(self) -> QuotaSummary:
         """Get usage summary."""
         return {
             "used": self.used,
@@ -112,7 +119,7 @@ def record_quota(operation: str, units: int | None = None) -> None:
     _tracker.record(operation, units)
 
 
-def get_quota_summary() -> dict[str, int | float | dict[str, int]]:
+def get_quota_summary() -> QuotaSummary:
     """Get current quota usage summary."""
     return _tracker.summary()
 
@@ -182,28 +189,6 @@ class QuotaEstimate:
             "list_operations": self.list_operations * QUOTA_COSTS["playlists.list"],
             "total": self.total,
         }
-
-
-def estimate_batch_copy(
-    num_playlists: int,
-    total_videos: int,
-    skip_existing: int = 0,
-    update_existing: int = 0,
-) -> QuotaEstimate:
-    """Estimate quota for batch playlist copy operation.
-
-    Args:
-        num_playlists: Number of playlists to create
-        total_videos: Total number of videos to add
-        skip_existing: Number of playlists to skip (exact match)
-        update_existing: Number of playlists to update (partial match)
-    """
-    new_creates = num_playlists - skip_existing - update_existing
-    return QuotaEstimate(
-        playlist_creates=max(0, new_creates),
-        video_adds=total_videos,
-        playlist_updates=update_existing,
-    )
 
 
 def estimate_copy_cost(num_videos: int, create_playlist: bool = True) -> QuotaEstimate:

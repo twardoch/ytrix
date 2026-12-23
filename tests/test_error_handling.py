@@ -2,7 +2,6 @@
 
 Tests error classification, retry behavior, and batch operation handling.
 """
-
 # this_file: tests/test_error_handling.py
 
 from googleapiclient.errors import HttpError
@@ -139,7 +138,7 @@ class TestBatchOperationHandler:
         action = handler.handle_error("task1", quota_exceeded_error)
 
         assert action == BatchAction.STOP_ALL
-        assert handler.total_errors == 1
+        assert handler.consecutive_errors == 1
         assert handler.last_error is not None
         assert handler.last_error.category == ErrorCategory.QUOTA_EXCEEDED
 
@@ -150,7 +149,7 @@ class TestBatchOperationHandler:
         action = handler.handle_error("task1", not_found_error)
 
         assert action == BatchAction.SKIP_CURRENT
-        assert handler.total_errors == 1
+        assert handler.consecutive_errors == 1
 
     def test_handle_invalid_request_skips_current(self, bad_request_error: HttpError) -> None:
         """INVALID_REQUEST errors should skip the current item."""
@@ -216,21 +215,6 @@ class TestBatchOperationHandler:
         handler.handle_error("task2", rate_limit_error)
         action3 = handler.handle_error("task3", rate_limit_error)
         assert action3 == BatchAction.STOP_ALL
-
-    def test_get_summary(self, server_error: HttpError) -> None:
-        """Summary should correctly report error counts."""
-        handler = BatchOperationHandler()
-
-        assert handler.get_summary() == "No errors"
-
-        handler.handle_error("task1", server_error)
-        handler.handle_error("task2", server_error)
-        handler.on_success()
-        handler.handle_error("task3", server_error)
-
-        summary = handler.get_summary()
-        assert "3 error(s)" in summary
-        assert "1 consecutive" in summary
 
 
 class TestDisplayError:

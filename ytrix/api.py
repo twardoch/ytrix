@@ -1,4 +1,5 @@
 """YouTube API client with OAuth2 authentication."""
+# this_file: ytrix/api.py
 
 import json
 import time
@@ -7,7 +8,6 @@ from enum import Enum, auto
 from typing import Any
 
 from google.oauth2.credentials import Credentials
-from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import Resource, build
 from googleapiclient.errors import HttpError
 from rich.console import Console
@@ -21,12 +21,12 @@ from tenacity import (
     wait_exponential_jitter,
 )
 
+from ytrix.auth import load_credentials
 from ytrix.config import Config, get_token_path
 from ytrix.logging import logger
 from ytrix.models import Playlist, Video
 from ytrix.quota import get_time_until_reset, record_quota
 
-SCOPES = ["https://www.googleapis.com/auth/youtube"]
 console = Console(stderr=True)
 
 
@@ -46,7 +46,6 @@ class ErrorCategory(Enum):
 class BatchAction(Enum):
     """Actions for batch operation error handling."""
 
-    CONTINUE = auto()  # Continue with next item
     SKIP_CURRENT = auto()  # Skip current item, continue batch
     STOP_ALL = auto()  # Stop entire batch
 
@@ -63,6 +62,7 @@ class APIError:
     reason: str | None = None
 
     def __str__(self) -> str:
+        """Include the error category in the message."""
         return f"{self.category.name}: {self.message}"
 
 
@@ -116,7 +116,8 @@ def classify_error(exc: BaseException) -> APIError:
                 category=ErrorCategory.PERMISSION_DENIED,
                 message=f"Permission denied: {reason}",
                 retryable=False,
-                user_action="Check playlist ownership or re-authenticate with 'ytrix auth'.",
+                user_action="Check playlist ownership or "
+                "re-authenticate with 'ytrix projects_auth'.",
                 status_code=status,
                 reason=error_reason,
             )
@@ -193,21 +194,6 @@ _ERROR_COLORS: dict[ErrorCategory, str] = {
     ErrorCategory.NETWORK_ERROR: "yellow",
     ErrorCategory.UNKNOWN: "red",
 }
-
-
-def _parse_upload_date(published_at: str | None) -> str | None:
-    """Convert ISO 8601 publishedAt to YYYYMMDD format."""
-    if not published_at:
-        return None
-    date_part = published_at.split("T", 1)[0]
-    if len(date_part) != 10 or date_part[4] != "-" or date_part[7] != "-":
-        return None
-    return date_part.replace("-", "")
-
-
-def _chunk_video_ids(video_ids: list[str], chunk_size: int = 50) -> list[list[str]]:
-    """Split video IDs into API-sized chunks."""
-    return [video_ids[i : i + chunk_size] for i in range(0, len(video_ids), chunk_size)]
 
 
 def display_error(error: APIError, show_action: bool = True) -> None:
@@ -291,7 +277,6 @@ class BatchOperationHandler:
         """
         self.max_consecutive_errors = max_consecutive_errors
         self.consecutive_errors = 0
-        self.total_errors = 0
         self.last_error: APIError | None = None
 
     def on_success(self) -> None:
@@ -310,7 +295,6 @@ class BatchOperationHandler:
         """
         api_error = classify_error(exc)
         self.last_error = api_error
-        self.total_errors += 1
         self.consecutive_errors += 1
 
         # Quota exceeded: must stop, cannot continue
@@ -359,21 +343,6 @@ class BatchOperationHandler:
             padding=(0, 1),
         )
         console.print(panel)
-
-    def get_summary(self) -> str:
-        """Get summary of errors encountered."""
-        if self.total_errors == 0:
-            return "No errors"
-        return f"{self.total_errors} error(s), {self.consecutive_errors} consecutive"
-
-
-class QuotaExceededError(Exception):
-    """Raised when daily quota is exceeded (403 quotaExceeded).
-
-    Unlike rate limits (429), quota exceeded cannot be retried until midnight PT.
-    """
-
-    pass
 
 
 class Throttler:
@@ -424,10 +393,6 @@ class Throttler:
         self._delay_ms = min(int(self._delay_ms * factor), max_ms)
         logger.warning("Increased throttle delay to {}ms", self._delay_ms)
 
-    def reset_delay(self, default_ms: int = 200) -> None:
-        """Reset delay to default."""
-        self._delay_ms = default_ms
-
 
 # Global throttler instance (can be configured via set_throttle_delay)
 _throttler = Throttler(delay_ms=200)
@@ -446,20 +411,6 @@ def set_throttle_delay(delay_ms: int) -> None:
 def get_throttle_delay() -> int:
     """Get current throttle delay in milliseconds."""
     return _throttler.delay_ms
-
-
-def _is_quota_exceeded(exc: HttpError) -> bool:
-    """Check if error is daily quota exceeded (403 quotaExceeded)."""
-    if exc.resp.status == 403:
-        try:
-            error_content = json.loads(exc.content.decode("utf-8"))
-            errors = error_content.get("error", {}).get("errors", [])
-            for error in errors:
-                if error.get("reason") == "quotaExceeded":
-                    return True
-        except (json.JSONDecodeError, AttributeError):
-            pass
-    return False
 
 
 def _is_retryable_error(exc: BaseException) -> bool:
@@ -501,42 +452,7 @@ api_retry = retry(
 
 def get_credentials(config: Config) -> Credentials:
     """Get or refresh OAuth2 credentials."""
-    token_path = get_token_path()
-    creds: Credentials | None = None
-
-    if token_path.exists():
-        with open(token_path) as f:
-            token_data = json.load(f)
-        creds = Credentials.from_authorized_user_info(token_data, SCOPES)
-
-    if not creds or not creds.valid:
-        if creds and creds.expired and creds.refresh_token:
-            from google.auth.transport.requests import Request
-
-            creds.refresh(Request())
-        else:
-            # Create client config from our config
-            if config.oauth is None:
-                msg = "No OAuth credentials configured. Add [oauth] section to config.toml"
-                raise ValueError(msg)
-            client_config = {
-                "installed": {
-                    "client_id": config.oauth.client_id,
-                    "client_secret": config.oauth.client_secret,
-                    "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                    "token_uri": "https://oauth2.googleapis.com/token",
-                    "redirect_uris": ["http://localhost"],
-                }
-            }
-            flow = InstalledAppFlow.from_client_config(client_config, SCOPES)
-            creds = flow.run_local_server(port=0)
-
-        # Save token
-        with open(token_path, "w") as f:
-            json.dump(json.loads(creds.to_json()), f)
-        token_path.chmod(0o600)
-
-    return creds
+    return load_credentials(get_token_path(), config.oauth)
 
 
 def get_youtube_client(config: Config) -> Resource:
@@ -560,15 +476,15 @@ def create_playlist_raw(
     return playlist_id
 
 
-@api_retry  # type: ignore[untyped-decorator]
+@api_retry
 def create_playlist(
     client: Resource, title: str, description: str = "", privacy: str = "public"
 ) -> str:
-    """Create a new playlist and return its ID. (50 quota units)"""
+    """Create a new playlist and return its ID. (50 quota units)."""
     return create_playlist_raw(client, title, description, privacy)
 
 
-@api_retry  # type: ignore[untyped-decorator]
+@api_retry
 def update_playlist(
     client: Resource,
     playlist_id: str,
@@ -576,7 +492,7 @@ def update_playlist(
     description: str | None = None,
     privacy: str | None = None,
 ) -> None:
-    """Update playlist metadata. (51 quota units: 1 list + 50 update)"""
+    """Update playlist metadata. (51 quota units: 1 list + 50 update)."""
     _throttler.wait()
     # First get current data
     current = client.playlists().list(part="snippet,status", id=playlist_id).execute()
@@ -613,41 +529,18 @@ def add_video_to_playlist_raw(client: Resource, playlist_id: str, video_id: str)
     return item_id
 
 
-@api_retry  # type: ignore[untyped-decorator]
+@api_retry
 def add_video_to_playlist(client: Resource, playlist_id: str, video_id: str) -> str:
-    """Add video to playlist and return playlistItem ID. (50 quota units)"""
+    """Add video to playlist and return playlistItem ID. (50 quota units)."""
     return add_video_to_playlist_raw(client, playlist_id, video_id)
 
 
-@api_retry  # type: ignore[untyped-decorator]
+@api_retry
 def remove_video_from_playlist(client: Resource, playlist_item_id: str) -> None:
-    """Remove video from playlist by playlistItem ID. (50 quota units)"""
+    """Remove video from playlist by playlistItem ID. (50 quota units)."""
     _throttler.wait()
     client.playlistItems().delete(id=playlist_item_id).execute()
     record_quota("playlistItems.delete")
-
-
-def batch_video_metadata(client: Resource, video_ids: list[str]) -> list[Video]:
-    """Fetch video metadata in batches of 50 IDs."""
-    if not video_ids:
-        return []
-    videos: dict[str, Video] = {}
-    for chunk in _chunk_video_ids(video_ids):
-        response = client.videos().list(part="snippet", id=",".join(chunk)).execute()
-        record_quota("videos.list")
-        for item in response.get("items", []):
-            video_id = item.get("id")
-            if not video_id:
-                continue
-            snippet = item.get("snippet", {})
-            videos[video_id] = Video(
-                id=video_id,
-                title=snippet.get("title", ""),
-                channel=snippet.get("channelTitle", ""),
-                position=0,
-                upload_date=_parse_upload_date(snippet.get("publishedAt")),
-            )
-    return [videos[video_id] for video_id in video_ids if video_id in videos]
 
 
 def list_my_playlists(client: Resource, channel_id: str) -> list[Playlist]:
@@ -773,7 +666,7 @@ def update_playlist_item_position(
     video_id: str,
     new_position: int,
 ) -> None:
-    """Move a playlist item to a new position. (50 quota units)"""
+    """Move a playlist item to a new position. (50 quota units)."""
     _throttler.wait()
     body = {
         "id": item_id,
@@ -784,6 +677,7 @@ def update_playlist_item_position(
         },
     }
     client.playlistItems().update(part="snippet", body=body).execute()
+    record_quota("playlistItems.update")
 
 
 def reorder_playlist_videos(client: Resource, playlist_id: str, new_video_order: list[str]) -> None:

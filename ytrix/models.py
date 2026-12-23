@@ -3,6 +3,7 @@
 These models structure the metadata we pull from YouTube. They map directly
 to the YAML schema we use for configuration and caching.
 """
+# this_file: ytrix/models.py
 
 from dataclasses import dataclass, field
 from typing import Any
@@ -99,6 +100,12 @@ class InvalidPlaylistError(ValueError):
     """Raised when we can't extract a valid playlist ID from a URL or string."""
 
     pass
+
+
+def playlist_url(playlist_id: str, *, www: bool = True) -> str:
+    """Build a YouTube playlist URL from its ID."""
+    prefix = "www." if www else ""
+    return f"https://{prefix}youtube.com/playlist?list={playlist_id}"
 
 
 def extract_playlist_id(url_or_id: str) -> str:

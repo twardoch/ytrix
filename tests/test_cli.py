@@ -1,4 +1,5 @@
 """Smoke tests for ytrix CLI commands."""
+# this_file: tests/test_cli.py
 
 import sys
 from pathlib import Path
@@ -8,8 +9,8 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from ytrix import __version__
-from ytrix.__main__ import YtrixCLI
-from ytrix.config import Config, OAuthConfig
+from ytrix.__main__ import YtrixCLI, _bind_boolean_flags, main
+from ytrix.config import Config, OAuthConfig, load_config
 from ytrix.models import Playlist, Video
 
 
@@ -136,14 +137,14 @@ def mock_client():
 @pytest.fixture
 def cli():
     """Create CLI instance without verbose."""
-    with patch("ytrix.__main__.configure_logging"), patch("ytrix.__main__.api.set_throttle_delay"):
+    with patch("ytrix.cli.base.configure_logging"), patch("ytrix.cli.base.api.set_throttle_delay"):
         return YtrixCLI(verbose=False)
 
 
 @pytest.fixture
 def cli_json():
     """Create CLI instance with JSON output."""
-    with patch("ytrix.__main__.configure_logging"), patch("ytrix.__main__.api.set_throttle_delay"):
+    with patch("ytrix.cli.base.configure_logging"), patch("ytrix.cli.base.api.set_throttle_delay"):
         return YtrixCLI(verbose=False, json_output=True)
 
 
@@ -156,7 +157,7 @@ class TestThrottleFlag:
 
         original = api.get_throttle_delay()
         try:
-            with patch("ytrix.__main__.configure_logging"):
+            with patch("ytrix.cli.base.configure_logging"):
                 YtrixCLI(verbose=False)
             # Should have set to default 200
             assert api.get_throttle_delay() == 200
@@ -169,7 +170,7 @@ class TestThrottleFlag:
 
         original = api.get_throttle_delay()
         try:
-            with patch("ytrix.__main__.configure_logging"):
+            with patch("ytrix.cli.base.configure_logging"):
                 YtrixCLI(verbose=False, throttle=500)
             assert api.get_throttle_delay() == 500
         finally:
@@ -181,7 +182,7 @@ class TestThrottleFlag:
 
         original = api.get_throttle_delay()
         try:
-            with patch("ytrix.__main__.configure_logging"):
+            with patch("ytrix.cli.base.configure_logging"):
                 YtrixCLI(verbose=False, throttle=0)
             assert api.get_throttle_delay() == 0
         finally:
@@ -212,7 +213,7 @@ class TestConfig:
 
     def test_config_shows_paths(self, cli: YtrixCLI, capsys, tmp_path: Path) -> None:
         """Config command shows config and token paths."""
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
         captured = capsys.readouterr()
         assert "Config path:" in captured.out
@@ -222,7 +223,7 @@ class TestConfig:
         self, cli: YtrixCLI, capsys, tmp_path: Path
     ) -> None:
         """Config command shows not found when config missing."""
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
         captured = capsys.readouterr()
         assert "Config file not found" in captured.out
@@ -232,7 +233,7 @@ class TestConfig:
         """Config command shows content when config exists."""
         config_file = tmp_path / "config.toml"
         config_file.write_text("channel_id = 'UCtest'\n[oauth]\nclient_id = 'id'\n")
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
         captured = capsys.readouterr()
         assert "Config file exists" in captured.out
@@ -244,7 +245,7 @@ class TestConfig:
         config_file.write_text(
             "channel_id = 'UCtest'\n[oauth]\nclient_id = 'id'\nclient_secret = 'mysecret'\n"
         )
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
         captured = capsys.readouterr()
         assert "mysecret" not in captured.out
@@ -254,7 +255,7 @@ class TestConfig:
         """Config with JSON output returns dict."""
         import json as json_mod
 
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli_json.config()
         captured = capsys.readouterr()
         parsed = json_mod.loads(captured.out)
@@ -276,9 +277,9 @@ class TestList:
         ]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=playlists),
         ):
             cli.ls()
 
@@ -298,9 +299,9 @@ class TestList:
         ]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=playlists),
         ):
             cli_json.ls()
 
@@ -314,9 +315,9 @@ class TestList:
     ) -> None:
         """List command shows message when no playlists."""
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=[]),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=[]),
         ):
             cli.ls()
 
@@ -330,9 +331,9 @@ class TestList:
         import json as json_mod
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=[]),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=[]),
         ):
             cli_json.ls()
 
@@ -349,11 +350,13 @@ class TestList:
         videos = [Video(id="v1", title="V1", channel="Ch", position=0)]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
-            patch("ytrix.__main__.extractor.get_video_count", side_effect=RuntimeError("private")),
-            patch("ytrix.__main__.api.get_playlist_videos", return_value=videos),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=playlists),
+            patch(
+                "ytrix.cli.listing.extractor.get_video_count", side_effect=RuntimeError("private")
+            ),
+            patch("ytrix.cli.listing.api.get_playlist_videos", return_value=videos),
         ):
             cli.ls(count=True)
 
@@ -373,11 +376,13 @@ class TestList:
         ]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
-            patch("ytrix.__main__.extractor.get_video_count", side_effect=RuntimeError("private")),
-            patch("ytrix.__main__.api.get_playlist_videos", return_value=videos),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=playlists),
+            patch(
+                "ytrix.cli.listing.extractor.get_video_count", side_effect=RuntimeError("private")
+            ),
+            patch("ytrix.cli.listing.api.get_playlist_videos", return_value=videos),
         ):
             cli_json.ls(count=True)
 
@@ -392,7 +397,7 @@ class TestList:
             Playlist(id="PLuser2", title="User Playlist 2"),
         ]
 
-        with patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=playlists):
+        with patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists):
             cli.ls(user="@testchannel")
 
         captured = capsys.readouterr()
@@ -402,7 +407,7 @@ class TestList:
 
     def test_list_user_empty(self, cli: YtrixCLI, capsys) -> None:
         """List --user shows message when no playlists found."""
-        with patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=[]):
+        with patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=[]):
             cli.ls(user="@emptychannel")
 
         captured = capsys.readouterr()
@@ -414,7 +419,7 @@ class TestList:
 
         playlists = [Playlist(id="PLuser1", title="User Playlist 1")]
 
-        with patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=playlists):
+        with patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists):
             cli_json.ls(user="@testchannel")
 
         captured = capsys.readouterr()
@@ -432,9 +437,9 @@ class TestList:
         ]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.cli.listing.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.listing.api.list_my_playlists", return_value=playlists),
         ):
             result = cli.ls(urls=True)
 
@@ -454,7 +459,7 @@ class TestList:
             Playlist(id="PLuser2", title="User Playlist 2"),
         ]
 
-        with patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=playlists):
+        with patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists):
             result = cli.ls(user="@testchannel", urls=True)
 
         assert result is None
@@ -484,12 +489,12 @@ class TestPlist2mlist:
         mock_client.playlists().insert().execute.return_value = {"id": "PLnew123"}
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist),
-            patch("ytrix.__main__.load_target_playlists_with_videos", return_value=[]),
-            patch("ytrix.__main__.api.create_playlist", return_value="PLnew123"),
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist),
+            patch("ytrix.cli.copying.load_target_playlists_with_videos", return_value=[]),
+            patch("ytrix.cli.copying.api.create_playlist", return_value="PLnew123"),
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             result = cli.plist2mlist("PLsource")
 
@@ -507,8 +512,8 @@ class TestPlist2mlist:
         )
 
         with (
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist),
-            patch("ytrix.__main__.api.create_playlist") as mock_create,
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist),
+            patch("ytrix.cli.copying.api.create_playlist") as mock_create,
         ):
             result = cli.plist2mlist("PLsource", dry_run=True)
 
@@ -528,7 +533,7 @@ class TestPlist2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist):
             cli.plist2mlist("PLsource", dry_run=True, title="My Custom Title")
 
         captured = capsys.readouterr()
@@ -547,7 +552,7 @@ class TestPlist2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist):
             cli_json.plist2mlist("PLsource", dry_run=True, title="Custom Title")
 
         captured = capsys.readouterr()
@@ -563,7 +568,7 @@ class TestPlist2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist):
             cli.plist2mlist("PLsource", dry_run=True, privacy="unlisted")
 
         captured = capsys.readouterr()
@@ -580,7 +585,7 @@ class TestPlist2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist):
             cli_json.plist2mlist("PLsource", dry_run=True, privacy="private")
 
         captured = capsys.readouterr()
@@ -606,12 +611,12 @@ class TestPlist2mlistFlags:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist),
-            patch("ytrix.__main__.load_target_playlists_with_videos", return_value=[]),
-            patch("ytrix.__main__.api.create_playlist", return_value="PLnew") as mock_create,
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source_playlist),
+            patch("ytrix.cli.copying.load_target_playlists_with_videos", return_value=[]),
+            patch("ytrix.cli.copying.api.create_playlist", return_value="PLnew") as mock_create,
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             cli_json.plist2mlist("PLsource", title="Custom", privacy="unlisted")
 
@@ -638,7 +643,7 @@ class TestPlists2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=playlist):
             cli.plists2mlist(str(input_file), dry_run=True, privacy="unlisted")
 
         captured = capsys.readouterr()
@@ -657,7 +662,7 @@ class TestPlists2mlistFlags:
             videos=[Video(id="v1", title="V1", channel="Ch", position=0)],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=playlist):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=playlist):
             cli_json.plists2mlist(str(input_file), dry_run=True, privacy="private")
 
         captured = capsys.readouterr()
@@ -686,11 +691,11 @@ class TestPlists2mlistFlags:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=playlist),
-            patch("ytrix.__main__.api.create_playlist", return_value="PLnew") as mock_create,
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=playlist),
+            patch("ytrix.cli.copying.api.create_playlist", return_value="PLnew") as mock_create,
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             cli_json.plists2mlist(str(input_file), title="Merged", privacy="unlisted")
 
@@ -722,11 +727,13 @@ class TestPlists2mlist:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", side_effect=[playlist1, playlist2]),
-            patch("ytrix.__main__.api.create_playlist", return_value="PLmerged"),
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch(
+                "ytrix.cli.copying.extractor.extract_playlist", side_effect=[playlist1, playlist2]
+            ),
+            patch("ytrix.cli.copying.api.create_playlist", return_value="PLmerged"),
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             result = cli.plists2mlist(str(input_file))
 
@@ -756,11 +763,13 @@ class TestPlists2mlist:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", side_effect=[playlist1, playlist2]),
-            patch("ytrix.__main__.api.create_playlist", return_value="PLmerged"),
-            patch("ytrix.__main__.api.add_video_to_playlist") as mock_add,
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch(
+                "ytrix.cli.copying.extractor.extract_playlist", side_effect=[playlist1, playlist2]
+            ),
+            patch("ytrix.cli.copying.api.create_playlist", return_value="PLmerged"),
+            patch("ytrix.cli.copying.api.add_video_to_playlist") as mock_add,
         ):
             result = cli_json.plists2mlist(str(input_file))
 
@@ -787,11 +796,11 @@ class TestPlist2mlists:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source),
-            patch("ytrix.__main__.api.create_playlist", side_effect=["PL1", "PL2"]),
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source),
+            patch("ytrix.cli.copying.api.create_playlist", side_effect=["PL1", "PL2"]),
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             result = cli.plist2mlists("PLsource", by="channel")
 
@@ -811,11 +820,11 @@ class TestPlist2mlists:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source),
-            patch("ytrix.__main__.api.create_playlist", side_effect=["PL2023", "PL2024"]),
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source),
+            patch("ytrix.cli.copying.api.create_playlist", side_effect=["PL2023", "PL2024"]),
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             result = cli.plist2mlists("PLsource", by="year")
 
@@ -837,11 +846,11 @@ class TestPlist2mlists:
         )
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=source),
-            patch("ytrix.__main__.api.create_playlist", side_effect=["PL1", "PL2"]),
-            patch("ytrix.__main__.api.add_video_to_playlist"),
+            patch("ytrix.cli.copying.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source),
+            patch("ytrix.cli.copying.api.create_playlist", side_effect=["PL1", "PL2"]),
+            patch("ytrix.cli.copying.api.add_video_to_playlist"),
         ):
             cli_json.plist2mlists("PLsource", by="channel")
 
@@ -863,7 +872,7 @@ class TestPlist2mlists:
             ],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source):
             result = cli.plist2mlists("PLsource", by="channel", dry_run=True)
 
         assert result is None  # No playlists created
@@ -885,7 +894,7 @@ class TestPlist2mlists:
             ],
         )
 
-        with patch("ytrix.__main__.extractor.extract_playlist", return_value=source):
+        with patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source):
             cli_json.plist2mlists("PLsource", by="channel", dry_run=True)
 
         captured = capsys.readouterr()
@@ -909,9 +918,9 @@ class TestMlists2yaml:
         output_path = tmp_path / "playlists.yaml"
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.list_my_playlists", return_value=playlists),
         ):
             result = cli.mlists2yaml(str(output_path), details=False)
 
@@ -933,9 +942,9 @@ class TestMlists2yaml:
         ]
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.list_my_playlists", return_value=playlists),
         ):
             result = cli_json.mlists2yaml(details=False)
 
@@ -980,10 +989,10 @@ playlists:
         mock_client.playlistItems().list().execute.return_value = {"items": []}
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.get_playlist_with_videos", return_value=current),
-            patch("ytrix.__main__.api.update_playlist") as mock_update,
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.get_playlist_with_videos", return_value=current),
+            patch("ytrix.cli.yaml_sync.api.update_playlist") as mock_update,
         ):
             cli.yaml2mlists(str(yaml_file), dry_run=True)
 
@@ -1014,9 +1023,9 @@ playlists:
         current = Playlist(id="PL123", title="Old Title", description="Desc")
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.get_playlist_with_videos", return_value=current),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.get_playlist_with_videos", return_value=current),
         ):
             cli_json.yaml2mlists(str(yaml_file), dry_run=True)
 
@@ -1054,9 +1063,11 @@ class TestMlist2yaml:
         }
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=extracted_playlist),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch(
+                "ytrix.cli.yaml_sync.extractor.extract_playlist", return_value=extracted_playlist
+            ),
         ):
             result = cli.mlist2yaml("PLsingle", output=str(output_path))
 
@@ -1088,9 +1099,11 @@ class TestMlist2yaml:
         }
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", return_value=extracted_playlist),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch(
+                "ytrix.cli.yaml_sync.extractor.extract_playlist", return_value=extracted_playlist
+            ),
         ):
             cli_json.mlist2yaml("PLsingle")
 
@@ -1118,10 +1131,12 @@ class TestMlist2yaml:
         }
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.extractor.extract_playlist", side_effect=Exception("Private")),
-            patch("ytrix.__main__.api.get_playlist_videos", return_value=videos),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch(
+                "ytrix.cli.yaml_sync.extractor.extract_playlist", side_effect=Exception("Private")
+            ),
+            patch("ytrix.cli.yaml_sync.api.get_playlist_videos", return_value=videos),
         ):
             result = cli.mlist2yaml("PLprivate", output=str(output_path))
 
@@ -1153,9 +1168,9 @@ playlists:
         current = Playlist(id="PL123", title="Test", description="Desc")
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.get_playlist_with_videos", return_value=current),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.get_playlist_with_videos", return_value=current),
         ):
             # Should not raise
             cli.yaml2mlist(str(yaml_file), dry_run=True)
@@ -1185,10 +1200,10 @@ playlists:
         current = Playlist(id="PL123", title="Original", description="Desc")
 
         with (
-            patch("ytrix.__main__.load_config", return_value=mock_config),
-            patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
-            patch("ytrix.__main__.api.get_playlist_with_videos", return_value=current),
-            patch("ytrix.__main__.api.update_playlist"),
+            patch("ytrix.cli.yaml_sync.load_config", return_value=mock_config),
+            patch("ytrix.cli.base.api.get_youtube_client", return_value=mock_client),
+            patch("ytrix.cli.yaml_sync.api.get_playlist_with_videos", return_value=current),
+            patch("ytrix.cli.yaml_sync.api.update_playlist"),
         ):
             result = cli_json.yaml2mlist(str(yaml_file))
 
@@ -1247,7 +1262,9 @@ class TestErrorCases:
     def test_ls_missing_config(self, cli: YtrixCLI) -> None:
         """ls raises when config file is missing."""
         with (
-            patch("ytrix.__main__.load_config", side_effect=FileNotFoundError("Config not found")),
+            patch(
+                "ytrix.cli.listing.load_config", side_effect=FileNotFoundError("Config not found")
+            ),
             pytest.raises(FileNotFoundError, match="Config not found"),
         ):
             cli.ls()
@@ -1266,7 +1283,7 @@ class TestCacheCommands:
             "playlist_videos": {"valid": 50, "total": 75},
             "channel_playlists": {"valid": 2, "total": 3},
         }
-        with patch("ytrix.__main__.cache.get_cache_stats", return_value=mock_stats):
+        with patch("ytrix.cli.general.cache.get_cache_stats", return_value=mock_stats):
             cli.cache_stats()
 
         captured = capsys.readouterr()
@@ -1287,7 +1304,7 @@ class TestCacheCommands:
             "playlist_videos": {"valid": 50, "total": 75},
             "channel_playlists": {"valid": 2, "total": 3},
         }
-        with patch("ytrix.__main__.cache.get_cache_stats", return_value=mock_stats):
+        with patch("ytrix.cli.general.cache.get_cache_stats", return_value=mock_stats):
             cli_json.cache_stats()
 
         captured = capsys.readouterr()
@@ -1305,7 +1322,7 @@ class TestCacheCommands:
             "playlist_videos": {"valid": 0, "total": 0},
             "channel_playlists": {"valid": 0, "total": 0},
         }
-        with patch("ytrix.__main__.cache.get_cache_stats", return_value=mock_stats):
+        with patch("ytrix.cli.general.cache.get_cache_stats", return_value=mock_stats):
             cli.cache_stats()
 
         captured = capsys.readouterr()
@@ -1314,7 +1331,7 @@ class TestCacheCommands:
 
     def test_cache_clear_all(self, cli: YtrixCLI, capsys) -> None:
         """cache_clear clears all entries."""
-        with patch("ytrix.__main__.cache.clear_cache", return_value=100) as mock_clear:
+        with patch("ytrix.cli.general.cache.clear_cache", return_value=100) as mock_clear:
             cli.cache_clear()
 
         mock_clear.assert_called_once()
@@ -1323,7 +1340,7 @@ class TestCacheCommands:
 
     def test_cache_clear_expired_only(self, cli: YtrixCLI, capsys) -> None:
         """cache_clear --expired-only clears only expired entries."""
-        with patch("ytrix.__main__.cache.clear_expired", return_value=25) as mock_clear:
+        with patch("ytrix.cli.general.cache.clear_expired", return_value=25) as mock_clear:
             cli.cache_clear(expired_only=True)
 
         mock_clear.assert_called_once()
@@ -1334,7 +1351,7 @@ class TestCacheCommands:
         """cache_clear with JSON output returns dict."""
         import json as json_mod
 
-        with patch("ytrix.__main__.cache.clear_cache", return_value=50):
+        with patch("ytrix.cli.general.cache.clear_cache", return_value=50):
             cli_json.cache_clear()
 
         captured = capsys.readouterr()
@@ -1346,7 +1363,7 @@ class TestCacheCommands:
         """cache_clear --expired-only with JSON output."""
         import json as json_mod
 
-        with patch("ytrix.__main__.cache.clear_expired", return_value=10):
+        with patch("ytrix.cli.general.cache.clear_expired", return_value=10):
             cli_json.cache_clear(expired_only=True)
 
         captured = capsys.readouterr()
@@ -1365,7 +1382,7 @@ class TestConfigTokenStatus:
         token_file = tmp_path / "token.json"
         token_file.write_text('{"access_token": "test"}')
 
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
 
         captured = capsys.readouterr()
@@ -1377,7 +1394,7 @@ class TestConfigTokenStatus:
         config_file.write_text("channel_id = 'UCtest'\n[oauth]\nclient_id = 'id'\n")
         # No token.json created
 
-        with patch("ytrix.__main__.get_config_dir", return_value=tmp_path):
+        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
             cli.config()
 
         captured = capsys.readouterr()
@@ -1395,8 +1412,8 @@ class TestListUserWithCount:
         ]
 
         with (
-            patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=playlists),
-            patch("ytrix.__main__.extractor.get_video_count", side_effect=[10, 25]),
+            patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists),
+            patch("ytrix.cli.listing.extractor.get_video_count", side_effect=[10, 25]),
         ):
             cli.ls(user="@testchannel", count=True)
 
@@ -1413,8 +1430,8 @@ class TestListUserWithCount:
         ]
 
         with (
-            patch("ytrix.__main__.extractor.extract_channel_playlists", return_value=playlists),
-            patch("ytrix.__main__.extractor.get_video_count", return_value=42),
+            patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists),
+            patch("ytrix.cli.listing.extractor.get_video_count", return_value=42),
         ):
             cli_json.ls(user="@testchannel", count=True)
 
@@ -1428,7 +1445,7 @@ class TestJournalStatus:
 
     def test_journal_status_no_journal(self, cli: YtrixCLI, capsys, tmp_path: Path) -> None:
         """Shows message when no journal exists."""
-        with patch("ytrix.__main__.load_journal", return_value=None):
+        with patch("ytrix.cli.batch.load_journal", return_value=None):
             cli.journal_status()
         captured = capsys.readouterr()
         assert "No journal found" in captured.out
@@ -1437,7 +1454,7 @@ class TestJournalStatus:
         """JSON output when no journal exists."""
         import json as json_mod
 
-        with patch("ytrix.__main__.load_journal", return_value=None):
+        with patch("ytrix.cli.batch.load_journal", return_value=None):
             cli_json.journal_status()
         captured = capsys.readouterr()
         parsed = json_mod.loads(captured.out)
@@ -1455,7 +1472,7 @@ class TestJournalStatus:
                 Task(source_playlist_id="PL2", source_title="Test2", status=TaskStatus.PENDING),
             ],
         )
-        with patch("ytrix.__main__.load_journal", return_value=journal):
+        with patch("ytrix.cli.batch.load_journal", return_value=journal):
             cli.journal_status()
         captured = capsys.readouterr()
         assert "test_batch" in captured.out
@@ -1476,7 +1493,7 @@ class TestJournalStatus:
                 Task(source_playlist_id="PL1", source_title="Test1", status=TaskStatus.COMPLETED),
             ],
         )
-        with patch("ytrix.__main__.load_journal", return_value=journal):
+        with patch("ytrix.cli.batch.load_journal", return_value=journal):
             cli_json.journal_status()
         captured = capsys.readouterr()
         parsed = json_mod.loads(captured.out)
@@ -1486,7 +1503,7 @@ class TestJournalStatus:
 
     def test_journal_status_clear(self, cli: YtrixCLI, capsys) -> None:
         """--clear flag clears the journal."""
-        with patch("ytrix.__main__.clear_journal") as mock_clear:
+        with patch("ytrix.cli.batch.clear_journal") as mock_clear:
             cli.journal_status(clear=True)
         mock_clear.assert_called_once()
         captured = capsys.readouterr()
@@ -1496,7 +1513,7 @@ class TestJournalStatus:
         """JSON output when clearing journal."""
         import json as json_mod
 
-        with patch("ytrix.__main__.clear_journal"):
+        with patch("ytrix.cli.batch.clear_journal"):
             cli_json.journal_status(clear=True)
         captured = capsys.readouterr()
         parsed = json_mod.loads(captured.out)
@@ -1519,7 +1536,7 @@ class TestJournalStatus:
                 ),
             ],
         )
-        with patch("ytrix.__main__.load_journal", return_value=journal):
+        with patch("ytrix.cli.batch.load_journal", return_value=journal):
             cli.journal_status()
         captured = capsys.readouterr()
         assert "Failed tasks:" in captured.out
@@ -1544,7 +1561,7 @@ class TestJournalStatus:
                 ),
             ],
         )
-        with patch("ytrix.__main__.load_journal", return_value=journal):
+        with patch("ytrix.cli.batch.load_journal", return_value=journal):
             cli.journal_status(pending_only=True)
         captured = capsys.readouterr()
         assert "Pending tasks:" in captured.out
@@ -1564,7 +1581,7 @@ class TestJournalStatus:
                 Task(source_playlist_id="PL2", source_title="Pending", status=TaskStatus.PENDING),
             ],
         )
-        with patch("ytrix.__main__.load_journal", return_value=journal):
+        with patch("ytrix.cli.batch.load_journal", return_value=journal):
             cli_json.journal_status(pending_only=True)
         captured = capsys.readouterr()
         parsed = json_mod.loads(captured.out)
@@ -1579,8 +1596,8 @@ class TestProjectFlag:
     def test_project_flag_stores_value(self) -> None:
         """--project flag stores project name."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
         ):
             cli = YtrixCLI(project="backup")
         assert cli._project == "backup"
@@ -1588,8 +1605,8 @@ class TestProjectFlag:
     def test_project_flag_default_none(self) -> None:
         """--project defaults to None."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
         ):
             cli = YtrixCLI()
         assert cli._project is None
@@ -1627,10 +1644,10 @@ class TestProjectCommands:
         prompt_values = ["client-id", "client-secret"]
 
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
-            patch("ytrix.__main__.get_config_dir", return_value=config_dir),
-            patch("ytrix.__main__.Prompt.ask", side_effect=prompt_values) as prompt,
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
+            patch("ytrix.cli.projects.get_config_dir", return_value=config_dir),
+            patch("ytrix.cli.projects.Prompt.ask", side_effect=prompt_values) as prompt,
             patch("builtins.input", side_effect=["default", "prod", "0"]),
         ):
             cli = YtrixCLI()
@@ -1658,8 +1675,8 @@ class TestHelpCommand:
     def test_help_command_runs(self, capsys: Any) -> None:
         """help command prints output."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
         ):
             cli = YtrixCLI()
             cli.help()
@@ -1685,8 +1702,8 @@ class TestGcpCommands:
     def test_gcp_clone_requires_gcloud(self) -> None:
         """gcp_clone fails gracefully when gcloud is not installed."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
             patch("ytrix.gcptrix.check_gcloud_installed", return_value=False),
         ):
             cli = YtrixCLI()
@@ -1696,8 +1713,8 @@ class TestGcpCommands:
     def test_gcp_inventory_requires_gcloud(self) -> None:
         """gcp_inventory fails gracefully when gcloud is not installed."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
             patch("ytrix.gcptrix.check_gcloud_installed", return_value=False),
         ):
             cli = YtrixCLI()
@@ -1707,8 +1724,8 @@ class TestGcpCommands:
     def test_gcp_clone_json_output_on_missing_gcloud(self) -> None:
         """gcp_clone returns JSON error when gcloud missing and --json-output."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
             patch("ytrix.gcptrix.check_gcloud_installed", return_value=False),
         ):
             cli = YtrixCLI(json_output=True)
@@ -1720,8 +1737,8 @@ class TestGcpCommands:
     def test_gcp_inventory_json_output_on_missing_gcloud(self) -> None:
         """gcp_inventory returns JSON error when gcloud missing and --json-output."""
         with (
-            patch("ytrix.__main__.configure_logging"),
-            patch("ytrix.__main__.api.set_throttle_delay"),
+            patch("ytrix.cli.base.configure_logging"),
+            patch("ytrix.cli.base.api.set_throttle_delay"),
             patch("ytrix.gcptrix.check_gcloud_installed", return_value=False),
         ):
             cli = YtrixCLI(json_output=True)
@@ -1729,3 +1746,91 @@ class TestGcpCommands:
         assert result is not None
         assert result["success"] is False
         assert "gcloud" in result["error"].lower()
+
+
+def test_config_subprocess_emits_one_masked_document(tmp_path: Path) -> None:
+    import json
+    import os
+    import subprocess
+
+    config = tmp_path / ".ytrix" / "config.toml"
+    config.parent.mkdir()
+    config.write_text('client_id = "visible"\nclient_secret = "private-value"\n')
+    result = subprocess.run(
+        [sys.executable, "-m", "ytrix", "--json-output", "config"],
+        env={**os.environ, "HOME": str(tmp_path)},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    data = json.loads(result.stdout)
+    assert data["config_path"] == str(config)
+    assert "private-value" not in result.stdout
+    assert "<hidden>" in data["config_content"]
+    assert "visible" in data["config_content"]
+
+
+def test_projects_add_json_routes_prompts_to_stderr(cli_json, capsys, isolated_home):
+    import json
+
+    config = isolated_home / ".ytrix" / "config.toml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text('channel_id = "UC123"\n')
+    with (
+        patch("builtins.input", side_effect=["id", "default", "prod", "0"]),
+        patch("getpass.getpass", return_value="secret"),
+    ):
+        result = cli_json.projects_add("newproj")
+    captured = capsys.readouterr()
+    assert json.loads(captured.out) == result
+    assert result["success"]
+    assert "Client ID" in captured.err
+    assert "Quota group" in captured.err
+    assert "Priority" in captured.err
+
+
+def test_gcp_clone_json_and_help(cli_json, capsys):
+    import json
+
+    assert "iam policies" not in YtrixCLI.gcp_clone.__doc__.lower()
+    with patch("ytrix.cli.gcp.gcptrix") as cloud:
+        cloud.check_authentication.return_value = {"account": "test"}
+        cloud.project_exists.return_value = False
+        result = cli_json.gcp_clone("source", "copy", dry_run=True)
+        cloud.get_custom_service_accounts.assert_called_once_with("source", True)
+    assert result["success"]
+    assert json.loads(capsys.readouterr().out) == result
+
+
+@pytest.mark.parametrize("flag", ["--json-output", "--verbose", "--quiet"])
+def test_boolean_flag_before_command_does_not_swallow_it(flag, capsys, monkeypatch):
+    """`ytrix --flag command` runs the command instead of binding it as the flag's value."""
+    monkeypatch.setattr(sys, "argv", ["ytrix", flag, "journal_status"])
+    main()
+    out = capsys.readouterr().out
+    assert '"exists": false' in out if flag == "--json-output" else "No journal found" in out
+
+
+def test_flag_values_are_left_alone():
+    args = ["--project", "ls", "ls", "--count"]
+    assert _bind_boolean_flags(args) == args
+    assert _bind_boolean_flags(["--json-output"]) == ["--json-output"]
+    args = ["--project", "ls", "--json-output", "ls"]
+    assert _bind_boolean_flags(args) == ["--project", "ls", "--json-output=True", "ls"]
+
+
+def test_projects_add_escapes_values_and_rejects_bad_names(cli_json, capsys, isolated_home):
+    """User input can never leave config.toml unparseable."""
+    config = isolated_home / ".ytrix" / "config.toml"
+    config.parent.mkdir(exist_ok=True)
+    config.write_text('channel_id = "UC123"\n')
+    with (
+        patch("builtins.input", side_effect=['a"b', "g", "prod", "0"] * 2),
+        patch("getpass.getpass", return_value='s\\"x'),
+    ):
+        assert cli_json.projects_add("good")["success"]
+        assert not cli_json.projects_add("bad name!")["success"]
+    project = load_config().get_project("good")
+    assert (project.client_id, project.client_secret) == ('a"b', 's\\"x')
+    assert load_config().get_project_names() == ["good"]

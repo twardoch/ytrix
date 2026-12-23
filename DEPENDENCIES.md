@@ -8,19 +8,33 @@
 | rich                     | >=13.0.0   | Console output        | Progress bars, colored output, tables                    |
 | google-api-python-client | >=2.100.0  | YouTube Data API v3   | Official Google client, required for playlist writes     |
 | google-auth-oauthlib     | >=1.1.0    | OAuth2 authentication | Required for YouTube API user authorization              |
+| google-auth              | >=2.23.0   | OAuth2 credentials    | Loads and refreshes cached tokens                        |
+| google-auth-httplib2     | >=0.1.1    | Authorised transport  | Lets API calls go through an httplib2 proxy              |
+| httplib2                 | >=0.22.0   | HTTP transport        | Transport used by the Google client; proxy support       |
 | yt-dlp                   | >=2024.1.0 | Metadata extraction   | No API quota usage, handles edge cases (private/deleted) |
 | pyyaml                   | >=6.0      | YAML parsing          | Standard, well-maintained, safe_load by default          |
 | pydantic                 | >=2.0.0    | Config validation     | Type-safe config loading, clear error messages           |
 | loguru                   | >=0.7.0    | Logging               | Clean API, --verbose flag support                        |
 | tenacity                 | >=8.2.0    | Retry with backoff    | Handles API rate limits, simple decorator API            |
+| python-dotenv            | >=1.0.0    | `.env` loading        | Optional Webshare proxy credentials                      |
 
 ## Development Dependencies
 
-| Package | Version | Purpose                |
-| ------- | ------- | ---------------------- |
-| pytest  | >=9.0.0 | Testing framework      |
-| ruff    | latest  | Linting and formatting |
-| mypy    | latest  | Type checking          |
+Declared in the `dev` dependency group, which `uv sync` installs by default.
+
+| Package                                   | Purpose                                   |
+| ----------------------------------------- | ----------------------------------------- |
+| pytest, pytest-cov                        | Tests and coverage                        |
+| pytest-randomly                           | Random test order, exposes shared state   |
+| ruff                                      | Linting and formatting                    |
+| mypy                                      | Strict type checking                      |
+| types-httplib2, types-pyyaml, types-yt-dlp | Type stubs for untyped runtime packages  |
+
+## Build
+
+| Package             | Purpose                                                         |
+| ------------------- | --------------------------------------------------------------- |
+| hatchling, hatch-vcs | Build backend; version from git tags into `ytrix/__version__.py` |
 
 ## Dependency Rationale
 

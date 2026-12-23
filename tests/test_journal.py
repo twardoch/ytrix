@@ -1,4 +1,5 @@
 """Tests for ytrix.journal module."""
+# this_file: tests/test_journal.py
 
 from pathlib import Path
 from unittest.mock import patch

@@ -1,4 +1,5 @@
 """ytrix - YouTube playlist management CLI."""
+# this_file: ytrix/__init__.py
 
 from ytrix.info import format_duration
 from ytrix.models import InvalidPlaylistError, Playlist, Video

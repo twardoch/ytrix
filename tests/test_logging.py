@@ -1,4 +1,5 @@
 """Tests for logging configuration."""
+# this_file: tests/test_logging.py
 
 import sys
 from io import StringIO

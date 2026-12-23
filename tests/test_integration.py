@@ -7,6 +7,7 @@ These tests are marked with @pytest.mark.integration and require:
 Run with: pytest -m integration
 Skip with: pytest -m "not integration"
 """
+# this_file: tests/test_integration.py
 
 import shutil
 

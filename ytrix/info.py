@@ -5,6 +5,7 @@ This module extracts comprehensive info from YouTube playlists including:
 - Subtitles in all available languages (manual and auto-generated)
 - Markdown transcripts derived from subtitles
 """
+# this_file: ytrix/info.py
 
 from __future__ import annotations
 
@@ -13,21 +14,26 @@ import random
 import re
 import tempfile
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import TYPE_CHECKING, Any, cast
 
-import yaml  # type: ignore[import-untyped]
+import yaml
 from dotenv import load_dotenv
 from yt_dlp import YoutubeDL
 
 from ytrix.logging import logger
-from ytrix.models import extract_playlist_id
+from ytrix.models import extract_playlist_id, playlist_url
 
-T = TypeVar("T")
-R = TypeVar("R")
+if TYPE_CHECKING:
+    from yt_dlp import _YoutubeDLOptions
+
+
+def _ydl_options(opts: dict[str, Any]) -> _YoutubeDLOptions:
+    """Adapt dynamically assembled options to the stub-only yt-dlp TypedDict."""
+    return cast("_YoutubeDLOptions", opts)
 
 
 class YtdlpLogger:
@@ -38,6 +44,7 @@ class YtdlpLogger:
     """
 
     def __init__(self, video_id: str | None = None, context: str | None = None) -> None:
+        """Attach video and operation context to yt-dlp messages."""
         self.video_id = video_id
         self.context = context or ""
 
@@ -52,21 +59,21 @@ class YtdlpLogger:
         return f"{prefix} {msg}" if prefix else msg
 
     def debug(self, msg: str) -> None:
+        """Suppress internal yt-dlp traces."""
         if msg.startswith("[debug]"):
             return  # Suppress yt-dlp debug spam
         logger.debug(self._format_msg(msg))
 
     def info(self, msg: str) -> None:
-        # Only log substantive info, skip download progress
-        if msg.startswith("[download]") or "Downloading" in msg:
-            logger.debug(self._format_msg(msg))
-        else:
-            logger.debug(self._format_msg(msg))
+        """Send informational messages to the debug log."""
+        logger.debug(self._format_msg(msg))
 
     def warning(self, msg: str) -> None:
+        """Log a warning with video context."""
         logger.warning(self._format_msg(msg))
 
     def error(self, msg: str) -> None:
+        """Log an error with video context."""
         logger.error(self._format_msg(msg))
 
 
@@ -136,12 +143,6 @@ class Throttler:
         self._delay_ms = delay_ms
         self._base_delay_ms = delay_ms
         self._last_call: float = 0.0
-        self._consecutive_errors: int = 0
-
-    @property
-    def delay_ms(self) -> int:
-        """Current delay in milliseconds."""
-        return self._delay_ms
 
     def wait(self) -> None:
         """Wait if needed to maintain minimum delay between calls."""
@@ -161,7 +162,6 @@ class Throttler:
 
     def on_success(self) -> None:
         """Called after successful request - gradually reduce delay."""
-        self._consecutive_errors = 0
         if self._delay_ms > self._base_delay_ms:
             self._delay_ms = max(self._base_delay_ms, int(self._delay_ms * 0.9))
 
@@ -172,7 +172,6 @@ class Throttler:
             is_rate_limit: Whether this was a 429 rate limit error
             context: Optional context string (e.g., video ID) for logging
         """
-        self._consecutive_errors += 1
         ctx = f" [{context}]" if context else ""
         if is_rate_limit:
             # Rate limit: aggressive backoff
@@ -200,16 +199,6 @@ _subtitle_throttler = Throttler(delay_ms=_SUBTITLE_DELAY_MS)
 
 # Max parallel workers for video extraction (only effective with proxy)
 MAX_PARALLEL_WORKERS = 6 if _proxy_enabled else 1
-
-
-def set_ytdlp_throttle_delay(delay_ms: int) -> None:
-    """Set the throttle delay for yt-dlp operations.
-
-    Args:
-        delay_ms: Minimum milliseconds between yt-dlp calls (default: 500)
-    """
-    _ytdlp_throttler._delay_ms = delay_ms
-    _ytdlp_throttler._base_delay_ms = delay_ms
 
 
 def set_subtitle_throttle_delay(delay_ms: int) -> None:
@@ -285,9 +274,7 @@ _PROXY_RATE_LIMIT_DEFAULTS = YtdlpRateLimitConfig(
     ratelimit=None,
 )
 
-# Global rate limit config - can be modified via configure_ytdlp_rate_limits()
 _rate_limit_config = YtdlpRateLimitConfig()
-_rate_limit_config_proxy = _PROXY_RATE_LIMIT_DEFAULTS
 
 
 def get_effective_rate_limit_config() -> YtdlpRateLimitConfig:
@@ -296,37 +283,8 @@ def get_effective_rate_limit_config() -> YtdlpRateLimitConfig:
     Returns relaxed limits when rotating proxy is enabled.
     """
     if _proxy_enabled:
-        return _rate_limit_config_proxy
+        return _PROXY_RATE_LIMIT_DEFAULTS
     return _rate_limit_config
-
-
-def configure_ytdlp_rate_limits(
-    sleep_requests: float | None = None,
-    sleep_interval: float | None = None,
-    max_sleep_interval: float | None = None,
-    sleep_subtitles: float | None = None,
-    ratelimit: int | None = None,
-) -> None:
-    """Configure yt-dlp rate limiting settings.
-
-    Args:
-        sleep_requests: Seconds to sleep between requests during extraction
-        sleep_interval: Min seconds to sleep before each download
-        max_sleep_interval: Max seconds to sleep (for randomization)
-        sleep_subtitles: Seconds to sleep before subtitle downloads
-        ratelimit: Rate limit in bytes/sec (e.g., 2_500_000 for 2.5 MB/s)
-    """
-    global _rate_limit_config
-    if sleep_requests is not None:
-        _rate_limit_config.sleep_interval_requests = sleep_requests
-    if sleep_interval is not None:
-        _rate_limit_config.sleep_interval = sleep_interval
-    if max_sleep_interval is not None:
-        _rate_limit_config.max_sleep_interval = max_sleep_interval
-    if sleep_subtitles is not None:
-        _rate_limit_config.sleep_interval_subtitles = sleep_subtitles
-    if ratelimit is not None:
-        _rate_limit_config.ratelimit = ratelimit
 
 
 def get_ytdlp_base_opts(
@@ -498,7 +456,7 @@ def extract_video_info(video_id: str, max_retries: int = 5) -> VideoInfo:
             opts["writesubtitles"] = False
             opts["writeautomaticsub"] = False
             opts["logger"] = YtdlpLogger(video_id=video_id, context="extract")
-            with YoutubeDL(opts) as ydl:  # pyright: ignore[reportArgumentType]
+            with YoutubeDL(_ydl_options(opts)) as ydl:
                 info = ydl.extract_info(url, download=False)
                 if info is None:
                     raise RuntimeError(f"yt-dlp returned no info for {video_id}")
@@ -653,7 +611,7 @@ def extract_playlist_info(url_or_id: str, max_retries: int = 5) -> PlaylistInfo:
         PlaylistInfo with basic video list
     """
     playlist_id = extract_playlist_id(url_or_id)
-    url = f"https://www.youtube.com/playlist?list={playlist_id}"
+    url = playlist_url(playlist_id)
     data = None
 
     for attempt in range(max_retries):
@@ -661,7 +619,7 @@ def extract_playlist_info(url_or_id: str, max_retries: int = 5) -> PlaylistInfo:
         try:
             opts = get_ytdlp_base_opts(extract_flat=True)
             opts["logger"] = YtdlpLogger(video_id=playlist_id, context="playlist")
-            with YoutubeDL(opts) as ydl:  # pyright: ignore[reportArgumentType]
+            with YoutubeDL(_ydl_options(opts)) as ydl:
                 data = ydl.extract_info(url, download=False)
                 if data is None:
                     raise RuntimeError(f"yt-dlp returned no info for {playlist_id}")
@@ -688,7 +646,8 @@ def extract_playlist_info(url_or_id: str, max_retries: int = 5) -> PlaylistInfo:
         raise RuntimeError(f"Failed to extract info for {playlist_id} after {max_retries} attempts")
 
     videos = []
-    for i, entry in enumerate(data.get("entries", [])):
+    entries = cast(Iterable[dict[str, Any] | None], data.get("entries", []))
+    for i, entry in enumerate(entries):
         if entry is None:
             continue
         videos.append(
@@ -750,7 +709,7 @@ def download_subtitle(
                     }
                 )
 
-                with YoutubeDL(opts) as ydl:  # pyright: ignore[reportArgumentType]
+                with YoutubeDL(_ydl_options(opts)) as ydl:
                     url = f"https://www.youtube.com/watch?v={video_id}"
                     ydl.download([url])
 
@@ -955,6 +914,17 @@ def create_video_markdown(video: VideoInfo, lang: str, transcript: str) -> str:
     return f"---\n{yaml_str}---\n\n{transcript}\n"
 
 
+def _merge_video_info(video: VideoInfo, full_video: VideoInfo) -> None:
+    """Enrich a playlist entry while retaining its position and flat metadata."""
+    video.description = full_video.description
+    video.duration = full_video.duration
+    video.view_count = full_video.view_count
+    video.like_count = full_video.like_count
+    video.subtitles = full_video.subtitles
+    if full_video.upload_date is not None:
+        video.upload_date = full_video.upload_date
+
+
 def extract_and_save_playlist_info(
     url_or_id: str,
     output_dir: Path | str,
@@ -1017,11 +987,7 @@ def extract_and_save_playlist_info(
         for video in playlist.videos:
             if video.id in video_info_map:
                 full_video = video_info_map[video.id]
-                video.description = full_video.description
-                video.duration = full_video.duration
-                video.view_count = full_video.view_count
-                video.like_count = full_video.like_count
-                video.subtitles = full_video.subtitles
+                _merge_video_info(video, full_video)
     else:
         # Sequential extraction (original behavior)
         for i, video in enumerate(playlist.videos):
@@ -1036,11 +1002,7 @@ def extract_and_save_playlist_info(
 
             try:
                 full_video = extract_video_info(video.id)
-                video.description = full_video.description
-                video.duration = full_video.duration
-                video.view_count = full_video.view_count
-                video.like_count = full_video.like_count
-                video.subtitles = full_video.subtitles
+                _merge_video_info(video, full_video)
             except Exception as e:
                 failed_videos.append(video.id)
                 if _is_rate_limit_error(e):
@@ -1201,7 +1163,7 @@ def download_video(
                 opts["socket_timeout"] = PROXY_SOCKET_TIMEOUT
                 opts["retries"] = 3
 
-            with YoutubeDL(opts) as ydl:  # pyright: ignore[reportArgumentType]
+            with YoutubeDL(_ydl_options(opts)) as ydl:
                 ydl.download([url])
 
             logger.info("[{}] Downloaded video to {}", video_id, output_path)
@@ -1257,7 +1219,7 @@ def download_videos_batch(
             progress_callback(i, total, task.title)
 
         # Check if video already exists
-        expected_path = task.output_path.with_suffix(".mp4")
+        expected_path = Path(f"{task.output_path}.mp4")
         if expected_path.exists():
             logger.debug("Skipping {} (already exists)", task.video_id)
             success += 1

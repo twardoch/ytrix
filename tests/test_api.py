@@ -1,6 +1,8 @@
 """Tests for ytrix.api with mocked YouTube API client."""
+# this_file: tests/test_api.py
 
 import json
+import os
 import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -13,12 +15,8 @@ from ytrix.api import (
     ErrorCategory,
     PlaylistItem,
     Throttler,
-    _chunk_video_ids,
-    _is_quota_exceeded,
     _is_retryable_error,
-    _parse_upload_date,
     add_video_to_playlist,
-    batch_video_metadata,
     classify_error,
     create_playlist,
     get_credentials,
@@ -120,101 +118,6 @@ class TestRemoveVideoFromPlaylist:
     def test_removes_video(self, mock_client: MagicMock) -> None:
         """Removes video by item ID."""
         remove_video_from_playlist(mock_client, "item123")
-
-
-class TestParseUploadDate:
-    """Tests for _parse_upload_date helper."""
-
-    def test_parse_upload_date_when_valid_iso_then_compact(self) -> None:
-        """Parses ISO date into YYYYMMDD format."""
-        result = _parse_upload_date("2024-02-03T12:34:56Z")
-        assert result == "20240203", "Expected YYYYMMDD from ISO date"
-
-    def test_parse_upload_date_when_invalid_then_none(self) -> None:
-        """Returns None for invalid or missing dates."""
-        assert _parse_upload_date("not-a-date") is None, "Invalid date should return None"
-        assert _parse_upload_date(None) is None, "None should return None"
-
-
-class TestChunkVideoIds:
-    """Tests for _chunk_video_ids helper."""
-
-    def test_chunk_video_ids_when_longer_than_size_then_splits(self) -> None:
-        """Splits list into multiple chunks of requested size."""
-        ids = [f"v{i}" for i in range(55)]
-        chunks = _chunk_video_ids(ids, chunk_size=50)
-        assert len(chunks) == 2, "Expected two chunks for 55 ids with size 50"
-        assert chunks[0] == ids[:50], "First chunk should contain first 50 ids"
-        assert chunks[1] == ids[50:], "Second chunk should contain remaining ids"
-
-
-class TestBatchVideoMetadata:
-    """Tests for batch_video_metadata function."""
-
-    def test_batch_video_metadata_when_empty_then_no_calls(self, mock_client: MagicMock) -> None:
-        """Returns empty list without API calls for empty input."""
-        result = batch_video_metadata(mock_client, [])
-        assert result == [], "Expected empty list for empty input"
-        mock_client.videos.assert_not_called()
-
-    def test_batch_video_metadata_when_out_of_order_then_matches_input(
-        self, mock_client: MagicMock
-    ) -> None:
-        """Preserves input order even if API returns different order."""
-        mock_client.videos().list().execute.return_value = {
-            "items": [
-                {
-                    "id": "a",
-                    "snippet": {
-                        "title": "Video A",
-                        "channelTitle": "Chan",
-                        "publishedAt": "2024-01-02T00:00:00Z",
-                    },
-                },
-                {
-                    "id": "b",
-                    "snippet": {
-                        "title": "Video B",
-                        "channelTitle": "Chan",
-                        "publishedAt": "2024-01-01T00:00:00Z",
-                    },
-                },
-            ]
-        }
-
-        result = batch_video_metadata(mock_client, ["b", "a"])
-
-        assert [video.id for video in result] == ["b", "a"], "Expected output order to match input"
-        assert result[1].upload_date == "20240102", "Expected parsed YYYYMMDD upload_date"
-
-    def test_batch_video_metadata_when_more_than_50_ids_then_chunks(
-        self, mock_client: MagicMock
-    ) -> None:
-        """Splits requests into 50-id chunks."""
-        ids = [f"v{i}" for i in range(60)]
-        first_items = [
-            {"id": vid, "snippet": {"title": vid, "channelTitle": ""}} for vid in ids[:50]
-        ]
-        second_items = [
-            {"id": vid, "snippet": {"title": vid, "channelTitle": ""}} for vid in ids[50:]
-        ]
-        # Use return_value chain to avoid counting setup calls against call_count
-        mock_client.videos.return_value.list.return_value.execute.side_effect = [
-            {"items": first_items},
-            {"items": second_items},
-        ]
-
-        with patch("ytrix.api.record_quota") as record_quota:
-            result = batch_video_metadata(mock_client, ids)
-
-        assert len(result) == 60, "Expected metadata for all ids"
-        list_mock = mock_client.videos.return_value.list
-        assert list_mock.call_count == 2, "Expected two API calls for 60 ids"
-        first_call = list_mock.call_args_list[0].kwargs
-        second_call = list_mock.call_args_list[1].kwargs
-        assert first_call["id"] == ",".join(ids[:50]), "First call should include first 50 ids"
-        assert second_call["id"] == ",".join(ids[50:]), "Second call should include remaining ids"
-        assert record_quota.call_count == 2, "Expected quota recorded per batch"
 
 
 class TestListMyPlaylists:
@@ -370,7 +273,9 @@ class TestUpdatePlaylistItemPosition:
 
     def test_updates_position(self, mock_client: MagicMock) -> None:
         """Updates item position via API."""
-        update_playlist_item_position(mock_client, "PL123", "itemA", "vid1", 5)
+        with patch("ytrix.api.record_quota") as record:
+            update_playlist_item_position(mock_client, "PL123", "itemA", "vid1", 5)
+        record.assert_called_once_with("playlistItems.update")
 
         mock_client.playlistItems().update.assert_called()
         call_kwargs = mock_client.playlistItems().update.call_args
@@ -464,12 +369,6 @@ class TestThrottler:
         throttler.increase_delay(max_ms=5000)
         assert throttler.delay_ms == 5000
 
-    def test_reset_delay(self) -> None:
-        """Reset delay returns to default."""
-        throttler = Throttler(delay_ms=1000)
-        throttler.reset_delay(default_ms=200)
-        assert throttler.delay_ms == 200
-
 
 class TestThrottleGlobalFunctions:
     """Tests for global throttle functions."""
@@ -494,16 +393,6 @@ class TestErrorHandling:
         content = json.dumps({"error": {"errors": [{"reason": reason}]}}).encode()
         return HttpError(resp, content, uri="https://api.example.com")
 
-    def test_quota_exceeded_detected(self) -> None:
-        """Detects 403 quotaExceeded error."""
-        error = self._make_http_error(403, "quotaExceeded")
-        assert _is_quota_exceeded(error) is True
-
-    def test_other_403_not_quota_exceeded(self) -> None:
-        """Other 403 errors are not quotaExceeded."""
-        error = self._make_http_error(403, "forbidden")
-        assert _is_quota_exceeded(error) is False
-
     def test_429_is_retryable(self) -> None:
         """429 rate limit is retryable."""
         error = self._make_http_error(429, "rateLimitExceeded")
@@ -523,25 +412,6 @@ class TestErrorHandling:
         """400 client errors are not retryable."""
         error = self._make_http_error(400, "badRequest")
         assert _is_retryable_error(error) is False
-
-    def test_quota_exceeded_with_malformed_json(self) -> None:
-        """Handles malformed JSON in error response gracefully."""
-        resp = MagicMock()
-        resp.status = 403
-        # Invalid JSON that will cause JSONDecodeError
-        content = b"not valid json {{"
-        error = HttpError(resp, content, uri="https://api.example.com")
-        # Should return False, not raise
-        assert _is_quota_exceeded(error) is False
-
-    def test_quota_exceeded_with_missing_error_key(self) -> None:
-        """Handles missing error key in response."""
-        resp = MagicMock()
-        resp.status = 403
-        # Valid JSON but missing expected structure
-        content = json.dumps({"something": "else"}).encode()
-        error = HttpError(resp, content, uri="https://api.example.com")
-        assert _is_quota_exceeded(error) is False
 
 
 class TestClassifyError:
@@ -576,6 +446,7 @@ class TestClassifyError:
         error = self._make_http_error(403, "forbidden")
         result = classify_error(error)
         assert result.category == ErrorCategory.PERMISSION_DENIED
+        assert "ytrix projects_auth" in result.user_action
         assert result.retryable is False
 
     def test_classifies_404_as_not_found(self) -> None:
@@ -710,7 +581,7 @@ class TestGetCredentials:
         with (
             patch("ytrix.api.get_token_path", return_value=token_path),
             patch(
-                "ytrix.api.Credentials.from_authorized_user_info",
+                "ytrix.auth.Credentials.from_authorized_user_info",
                 return_value=mock_creds,
             ),
         ):
@@ -739,7 +610,7 @@ class TestGetCredentials:
         with (
             patch("ytrix.api.get_token_path", return_value=token_path),
             patch(
-                "ytrix.api.Credentials.from_authorized_user_info",
+                "ytrix.auth.Credentials.from_authorized_user_info",
                 return_value=mock_creds,
             ),
             patch("google.auth.transport.requests.Request", return_value=mock_request),
@@ -747,6 +618,28 @@ class TestGetCredentials:
             result = get_credentials(config)
             mock_creds.refresh.assert_called_once_with(mock_request)
             assert result is mock_creds
+
+    def test_new_token_is_private_before_writing(self, tmp_path: Path) -> None:
+        """A new token must never be readable by other users."""
+        from ytrix.config import Config, OAuthConfig
+
+        config = Config(
+            channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="secret")
+        )
+        token = tmp_path / "token.json"
+
+        with (
+            patch("ytrix.api.get_token_path", return_value=token),
+            patch("ytrix.auth.InstalledAppFlow.from_client_config") as flow,
+            patch("ytrix.auth.os.open", wraps=os.open) as create,
+        ):
+            flow.return_value.run_local_server.return_value.to_json.return_value = (
+                '{"token": "new"}'
+            )
+            get_credentials(config)
+        create.assert_called_once_with(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        assert token.stat().st_mode & 0o777 == 0o600
+        assert json.loads(token.read_text()) == {"token": "new"}
 
     def test_raises_on_missing_oauth_config(self, tmp_path: Path) -> None:
         """Raises ValueError when oauth config is missing."""

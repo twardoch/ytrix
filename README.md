@@ -2,13 +2,16 @@
 
 YouTube playlist management CLI. Copy playlists between channels, split by criteria, edit via YAML.
 
-**Docs**: https://twardoch.github.io/ytrix/ | **PyPI**: https://pypi.org/project/ytrix/
+**Docs**: [docs/](https://github.com/twardoch/ytrix/tree/main/docs) | **PyPI**: https://pypi.org/project/ytrix/
 
 ## Installation
 
 ```bash
-uv pip install -e .
+uv tool install ytrix      # or: pip install ytrix
+uvx ytrix version          # or run it without installing
 ```
+
+Needs Python 3.12 or newer. To work on the code, see [CONTRIBUTING.md](https://github.com/twardoch/ytrix/blob/main/CONTRIBUTING.md).
 
 ## Configuration
 
@@ -59,7 +62,7 @@ priority = 0
 **Context Switching**: ytrix automatically switches to another project in the same `quota_group` when:
 
 - Daily quota is exhausted (403 quotaExceeded)
-- Rate limits persist after retries (429 Rate Limited)
+- A batch command is rate limited (429)
 
 **Commands**:
 
@@ -85,11 +88,11 @@ Quota costs:
 - **Video add/remove**: 50 units each
 - **Playlist update**: 51 units
 
-A batch copy of 10 playlists with 100 videos each ≈ 50,500 units (5 projects at 10k each).
+A batch copy of 10 playlists with 100 videos each ≈ 50,500 units, so about five days on the default quota. `--resume` picks up where it stopped.
 
 ### Error Recovery
 
-**Rate Limits (429)**: Automatic retry with exponential backoff. After 3 consecutive rate limits on a project, ytrix switches to another project in the same quota group.
+**Rate Limits (429)**: Automatic retry with exponential backoff. With several projects configured, `plists2mlists` switches to another project in the same quota group straight away, and avoids the limited one for 60 seconds.
 
 **Quota Exhaustion (403)**: Cannot retry until midnight PT. Use `--resume` to continue:
 
@@ -107,7 +110,8 @@ ytrix journal_status
 
 ```bash
 ytrix --verbose ...        # Enable debug logging
-ytrix --json-output ...    # Output results as JSON (for scripting)
+ytrix --json-output ...    # Print only JSON to stdout (for scripting)
+ytrix --quiet ...          # Suppress non-essential output
 ytrix --throttle 500 ...   # Slower API calls (ms between requests)
 ytrix --project main ...   # Force specific project (multi-project setup)
 ytrix --quota-group prod   # Restrict project selection to a quota group

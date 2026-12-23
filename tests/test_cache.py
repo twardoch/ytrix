@@ -1,4 +1,5 @@
 """Tests for ytrix.cache module."""
+# this_file: tests/test_cache.py
 
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -84,25 +85,6 @@ class TestPlaylistCache:
 class TestVideoCache:
     """Tests for video caching."""
 
-    def test_cache_and_retrieve_video(self, temp_cache_dir: Path) -> None:
-        """Can cache and retrieve a video."""
-        video = Video(
-            id="vid123",
-            title="Test Video",
-            channel="Test Channel",
-            position=0,
-            upload_date="20231215",
-        )
-
-        cache.cache_video(video)
-        cached = cache.get_cached_video("vid123")
-
-        assert cached is not None
-        assert cached.id == "vid123"
-        assert cached.title == "Test Video"
-        assert cached.channel == "Test Channel"
-        assert cached.upload_date == "20231215"
-
     def test_cache_multiple_videos(self, temp_cache_dir: Path) -> None:
         """Can cache multiple videos at once."""
         videos = [
@@ -113,10 +95,11 @@ class TestVideoCache:
 
         cache.cache_videos(videos)
 
-        for i, v in enumerate(videos):
-            cached = cache.get_cached_video(v.id)
-            assert cached is not None
-            assert cached.title == f"Video {i + 1}"
+        with cache.get_connection() as conn:
+            for i, v in enumerate(videos):
+                cached = conn.execute("SELECT title FROM videos WHERE id = ?", (v.id,)).fetchone()
+                assert cached is not None
+                assert cached["title"] == f"Video {i + 1}"
 
 
 class TestPlaylistVideosCache:
@@ -213,13 +196,13 @@ class TestCacheManagement:
         video = Video(id="vclear", title="To Clear", channel="Ch", position=0)
 
         cache.cache_playlist(playlist)
-        cache.cache_video(video)
+        cache.cache_videos([video])
 
         deleted = cache.clear_cache()
         assert deleted >= 2
 
         assert cache.get_cached_playlist("PLclear") is None
-        assert cache.get_cached_video("vclear") is None
+        assert cache.get_cache_stats()["videos"]["total"] == 0
 
     def test_clear_expired(self, temp_cache_dir: Path) -> None:
         """clear_expired removes only expired entries."""

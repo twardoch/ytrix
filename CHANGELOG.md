@@ -4,6 +4,18 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Split the CLI into command groups while keeping the Fire entry point and command signatures.
+- Share OAuth token loading and renewal across projects. Create token files with mode `0600`.
+- Remove unused batch metadata, quota, cache, dashboard, throttling and YAML diff helpers.
+
+### Fixed
+
+- Emit one JSON document for CLI results, keep GCP clone output and project prompts off JSON stdout, and mask secrets in JSON configuration output.
+- Correct the GCP clone description and the authentication command in API error guidance.
+- Count playlist position updates against quota, recognise downloaded titles containing dots, and retain upload dates during metadata extraction.
+
 ### Added
 
 - **CI workflow** (`.github/workflows/ci.yml`): lint, format check, mypy, and pytest on Python 3.12 and 3.13; Jekyll docs deployment to GitHub Pages

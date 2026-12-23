@@ -16,6 +16,7 @@ These flags apply to every command:
 | `--throttle MS`       | Milliseconds between API calls (default: 200) |
 | `--project NAME`      | Force a specific configured project           |
 | `--quota-group GROUP` | Restrict project selection to a quota group   |
+| `--quiet`             | Suppress non-essential output                 |
 
 ## Utility Commands
 
@@ -28,8 +29,13 @@ ytrix cache_stats      # Disk cache statistics
 ytrix cache_clear      # Clear all cached data
 ytrix journal_status   # Batch operation progress
 ytrix projects         # Show configured projects and quota
+ytrix projects_add NAME    # Add a project to config.toml interactively
 ytrix projects_auth NAME   # Authenticate a specific project
-ytrix gcp_init NAME    # Create and configure a new GCP project
+ytrix projects_select NAME # Make a project the active one
+ytrix gcp_init ID          # Create a GCP project with the YouTube API enabled
+ytrix gcp_clone ID SUFFIX  # Copy labels, billing link, services and service accounts
+ytrix gcp_inventory ID     # Show what a GCP project contains
+ytrix gcp_guide ID         # OAuth setup steps for a project
 ```
 
 ## List Playlists
@@ -130,7 +136,7 @@ output_folder/Playlist_Title/
 
 ## Error Recovery
 
-**Rate limits (429)**: Automatic exponential-backoff retry. After 3 consecutive failures on a project, ytrix switches to another in the same quota group.
+**Rate limits (429)**: Automatic exponential-backoff retry. With several projects configured, `plists2mlists` switches to another in the same quota group straight away.
 
 **Quota exhaustion (403)**: Resets at midnight Pacific Time. Resume with:
 

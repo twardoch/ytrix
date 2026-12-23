@@ -3,11 +3,12 @@
 Keeps a record of what we're doing, so if a run fails or hits a quota limit,
 we can pick up exactly where we left off without redoing work.
 """
+# this_file: ytrix/journal.py
 
 import json
 from dataclasses import dataclass, field
 from datetime import datetime
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from ytrix.config import get_config_dir
 from ytrix.logging import logger
 
 
-class TaskStatus(str, Enum):
+class TaskStatus(StrEnum):
     """The current state of a batch task.
 
     Tracks whether a sync operation is waiting, running, done, or broken.

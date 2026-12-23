@@ -1,45 +1,36 @@
 # Contributing to ytrix
 
-## Development Setup
+## Setup
 
 ```bash
-# Clone and install
 git clone https://github.com/twardoch/ytrix.git
 cd ytrix
-uv venv && source .venv/bin/activate
-uv pip install -e ".[dev]"
+uv sync
 ```
 
-## Running Tests
+## Checks
 
 ```bash
-# All checks (lint, type, unit, integration, functional)
-./test.sh
+./test.sh                # Everything CI runs: lint, format, types, tests, smoke test
+./test.sh --integration  # Also call real YouTube services
 
-# Unit tests only
-uvx pytest -xvs
-
-# With coverage
-uvx pytest --cov=ytrix --cov-report=term-missing
-
-# Skip integration tests (default)
-uvx pytest -m "not integration"
+uv run pytest            # Tests only
+uv run ruff check --fix . && uv run ruff format .
+uv run mypy ytrix
 ```
 
-## Code Quality
+Tests run with a temporary `HOME`, and fail if they try to open an OAuth browser tab or a network connection. Patch names where they are looked up, e.g. `ytrix.cli.listing.load_config`.
 
-```bash
-# Lint and format
-uvx ruff check --fix .
-uvx ruff format .
+Coverage must stay at or above the `fail_under` threshold in `pyproject.toml`.
 
-# Type check
-uvx mypy ytrix/
-```
+## Versioning and releases
 
-## Before Submitting
+The version comes from git tags through hatch-vcs. It is written to `ytrix/__version__.py` at build time; that file is gitignored, so never edit or commit it.
 
-1. Run `pytest` - all tests must pass
-1. Run `ruff check` - no lint errors
-1. Run `ruff format` - code is formatted
-1. Update CHANGELOG.md if adding features
+`./publish.sh` runs the checks, tags the next version with `gitnextver`, builds from that tag, creates the GitHub release and uploads to PyPI. It commits everything pending, so start from a clean `main`.
+
+## Before submitting
+
+1. `./test.sh` passes
+1. New behaviour has tests
+1. `CHANGELOG.md` is updated for user-visible changes

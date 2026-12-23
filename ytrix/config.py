@@ -21,6 +21,7 @@ Multi-project config.toml:
     client_id = "..."
     client_secret = "..."
 """
+# this_file: ytrix/config.py
 
 import tomllib
 from pathlib import Path
@@ -166,12 +167,6 @@ class Config(BaseModel):
 
         matching = [p for p in self.projects if p.quota_group == quota_group]
         return sorted(matching, key=lambda p: p.priority)
-
-    def get_quota_groups(self) -> list[str]:
-        """Get list of unique quota groups."""
-        if not self.projects:
-            return ["default"] if self.oauth else []
-        return sorted(set(p.quota_group for p in self.projects))
 
 
 def get_config_dir() -> Path:

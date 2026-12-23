@@ -96,6 +96,7 @@ strict = true
 # These Google packages ship neither type stubs nor a py.typed marker
 [[tool.mypy.overrides]]
 module = [
+  "fire",
   "google.auth.*",
   "google.oauth2.*",
   "google_auth_httplib2",

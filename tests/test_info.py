@@ -1,4 +1,5 @@
 """Tests for the info module (subtitle extraction and transcript conversion)."""
+# this_file: tests/test_info.py
 
 from __future__ import annotations
 
@@ -594,13 +595,7 @@ class TestThrottler:
 
     def test_initial_delay(self) -> None:
         throttler = info.Throttler(delay_ms=100)
-        assert throttler.delay_ms == 100
-
-    def test_on_success_resets_errors(self) -> None:
-        throttler = info.Throttler(delay_ms=100)
-        throttler._consecutive_errors = 5
-        throttler.on_success()
-        assert throttler._consecutive_errors == 0
+        assert throttler._delay_ms == 100
 
     def test_on_success_reduces_delay_toward_base(self) -> None:
         throttler = info.Throttler(delay_ms=100)
@@ -618,14 +613,12 @@ class TestThrottler:
         throttler = info.Throttler(delay_ms=100)
         throttler.on_error(is_rate_limit=False)
         assert throttler._delay_ms == 150  # 100 * 1.5
-        assert throttler._consecutive_errors == 1
 
     def test_on_error_rate_limit_aggressive_backoff(self) -> None:
         throttler = info.Throttler(delay_ms=100)
         throttler.on_error(is_rate_limit=True)
         # 100 * 2 + 1000 = 1200
         assert throttler._delay_ms == 1200
-        assert throttler._consecutive_errors == 1
 
     def test_on_error_caps_at_max(self) -> None:
         throttler = info.Throttler(delay_ms=100)
@@ -668,18 +661,6 @@ class TestIsRateLimitError:
     def test_ignores_other_errors(self) -> None:
         exc = Exception("Network connection failed")
         assert info._is_rate_limit_error(exc) is False
-
-
-class TestSetYtdlpThrottleDelay:
-    """Tests for set_ytdlp_throttle_delay function."""
-
-    def test_sets_delay(self) -> None:
-        original = info._ytdlp_throttler._delay_ms
-        info.set_ytdlp_throttle_delay(1000)
-        assert info._ytdlp_throttler._delay_ms == 1000
-        assert info._ytdlp_throttler._base_delay_ms == 1000
-        # Restore
-        info.set_ytdlp_throttle_delay(original)
 
 
 class TestSetSubtitleThrottleDelay:
@@ -911,46 +892,6 @@ class TestYtdlpRateLimitConfig:
         assert "max_sleep_interval" not in opts
         assert "sleep_interval_subtitles" not in opts
         assert "ratelimit" not in opts
-
-
-class TestConfigureYtdlpRateLimits:
-    """Tests for configure_ytdlp_rate_limits function."""
-
-    def test_configures_sleep_requests(self) -> None:
-        """Can configure sleep_requests."""
-        original = info._rate_limit_config.sleep_interval_requests
-        info.configure_ytdlp_rate_limits(sleep_requests=15.0)
-        assert info._rate_limit_config.sleep_interval_requests == 15.0
-        # Restore
-        info._rate_limit_config.sleep_interval_requests = original
-
-    def test_configures_sleep_interval(self) -> None:
-        """Can configure sleep_interval."""
-        original = info._rate_limit_config.sleep_interval
-        info.configure_ytdlp_rate_limits(sleep_interval=12.0)
-        assert info._rate_limit_config.sleep_interval == 12.0
-        info._rate_limit_config.sleep_interval = original
-
-    def test_configures_max_sleep_interval(self) -> None:
-        """Can configure max_sleep_interval."""
-        original = info._rate_limit_config.max_sleep_interval
-        info.configure_ytdlp_rate_limits(max_sleep_interval=20.0)
-        assert info._rate_limit_config.max_sleep_interval == 20.0
-        info._rate_limit_config.max_sleep_interval = original
-
-    def test_configures_sleep_subtitles(self) -> None:
-        """Can configure sleep_subtitles."""
-        original = info._rate_limit_config.sleep_interval_subtitles
-        info.configure_ytdlp_rate_limits(sleep_subtitles=18.0)
-        assert info._rate_limit_config.sleep_interval_subtitles == 18.0
-        info._rate_limit_config.sleep_interval_subtitles = original
-
-    def test_configures_ratelimit(self) -> None:
-        """Can configure ratelimit."""
-        original = info._rate_limit_config.ratelimit
-        info.configure_ytdlp_rate_limits(ratelimit=2_500_000)
-        assert info._rate_limit_config.ratelimit == 2_500_000
-        info._rate_limit_config.ratelimit = original
 
 
 class TestGetYtdlpBaseOpts:
@@ -1240,3 +1181,41 @@ class TestProxyAwareThrottleDelays:
         """_SUBTITLE_DELAY_MS is lower when proxy is enabled."""
         assert isinstance(info._SUBTITLE_DELAY_MS, int)
         assert info._SUBTITLE_DELAY_MS >= 50  # At least 50ms
+
+
+def test_download_videos_batch_when_title_has_dots_then_skip_only_complete_name(
+    tmp_path: Path,
+) -> None:
+    tasks = [info.VideoDownloadTask(name, tmp_path / name, name) for name in ("v1.5", "v1.6")]
+    (tmp_path / "v1.5.mp4").touch()
+    with patch.object(info, "download_video", return_value=True) as download:
+        assert info.download_videos_batch(tasks) == (2, 0)
+    download.assert_called_once_with("v1.6", tmp_path / "v1.6", lang="en", use_proxy=False)
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_extract_and_save_playlist_info_prefers_full_upload_date_when_available(
+    tmp_path: Path, parallel: bool
+) -> None:
+    playlist = info.PlaylistInfo(
+        "PL",
+        "List",
+        "",
+        "Channel",
+        [
+            info.VideoInfo("a", "First", "", "Channel", 10),
+            info.VideoInfo("b", "Second", "", "Channel", 20, upload_date="20230101"),
+        ],
+    )
+    full = {
+        "a": info.VideoInfo("a", "First", "", "Channel", 10, upload_date="20240101"),
+        "b": info.VideoInfo("b", "Second", "", "Channel", 20),
+    }
+    with (
+        patch.object(info, "extract_playlist_info", return_value=playlist),
+        patch.object(info, "extract_video_info", side_effect=full.__getitem__),
+    ):
+        result = info.extract_and_save_playlist_info(
+            "PL", tmp_path, parallel=parallel, video_delay=0
+        )
+    assert [video.upload_date for video in result.videos] == ["20240101", "20230101"]

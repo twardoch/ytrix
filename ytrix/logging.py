@@ -2,6 +2,7 @@
 
 Sets up standard console output with optional verbose debugging.
 """
+# this_file: ytrix/logging.py
 
 import sys
 

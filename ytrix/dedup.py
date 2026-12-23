@@ -1,14 +1,15 @@
 """Playlist deduplication helpers using yt-dlp for zero-quota reads."""
+# this_file: ytrix/dedup.py
 
 from dataclasses import dataclass
-from enum import Enum
+from enum import StrEnum
 
 from ytrix import extractor
 from ytrix.logging import logger
 from ytrix.models import Playlist
 
 
-class MatchType(str, Enum):
+class MatchType(StrEnum):
     """Type of match between source and target playlist."""
 
     EXACT = "exact"  # 100% same videos - skip creation

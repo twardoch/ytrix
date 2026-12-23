@@ -1,4 +1,5 @@
 """yt-dlp wrapper for metadata extraction using Python API with caching."""
+# this_file: ytrix/extractor.py
 
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -10,22 +11,23 @@ from ytrix import cache
 from ytrix.info import (
     MAX_PARALLEL_WORKERS,
     _is_rate_limit_error,
+    _ydl_options,
     _ytdlp_throttler,
     get_ytdlp_base_opts,
     is_proxy_enabled,
 )
 from ytrix.logging import logger
-from ytrix.models import Playlist, Video, extract_playlist_id
+from ytrix.models import Playlist, Video, extract_playlist_id, playlist_url
 
 
-def _extract_info(url: str, flat: bool = True, max_retries: int = 5) -> dict[str, Any]:
+def _extract_info(url: str, max_retries: int = 5) -> dict[str, Any]:
     """Run yt-dlp extract_info with throttling and retry logic."""
-    opts = get_ytdlp_base_opts(extract_flat=flat)
+    opts = get_ytdlp_base_opts(extract_flat=True)
 
     for attempt in range(max_retries):
         _ytdlp_throttler.wait()
         try:
-            with YoutubeDL(opts) as ydl:  # pyright: ignore[reportArgumentType]
+            with YoutubeDL(_ydl_options(opts)) as ydl:
                 info = ydl.extract_info(url, download=False)
                 if info is None:
                     raise RuntimeError(f"yt-dlp returned no info for {url}")
@@ -71,8 +73,8 @@ def extract_playlist(url_or_id: str, use_cache: bool = True) -> Playlist:
             return cached
 
     # Fetch from yt-dlp
-    url = f"https://www.youtube.com/playlist?list={playlist_id}"
-    data = _extract_info(url, flat=True)
+    url = playlist_url(playlist_id)
+    data = _extract_info(url)
 
     videos = []
     for i, entry in enumerate(data.get("entries", [])):
@@ -100,42 +102,6 @@ def extract_playlist(url_or_id: str, use_cache: bool = True) -> Playlist:
     logger.debug("Fetched and cached playlist: {} ({} videos)", playlist_id, len(videos))
 
     return playlist
-
-
-def extract_video_metadata(video_id: str, use_cache: bool = True) -> Video:
-    """Extract single video metadata with caching.
-
-    Args:
-        video_id: YouTube video ID
-        use_cache: Whether to use cached data (default True)
-
-    Returns:
-        Video metadata
-    """
-    # Check cache first
-    if use_cache:
-        cached = cache.get_cached_video(video_id)
-        if cached:
-            logger.debug("Using cached video: {}", video_id)
-            return cached
-
-    # Fetch from yt-dlp
-    url = f"https://www.youtube.com/watch?v={video_id}"
-    data = _extract_info(url, flat=False)  # Need full info for single video
-
-    video = Video(
-        id=video_id,
-        title=data.get("title", ""),
-        channel=data.get("channel", data.get("uploader", "")),
-        position=0,
-        upload_date=data.get("upload_date"),
-    )
-
-    # Cache the result
-    cache.cache_video(video)
-    logger.debug("Fetched and cached video: {}", video_id)
-
-    return video
 
 
 def _normalize_channel_url(channel_url: str) -> tuple[str, str]:
@@ -179,7 +145,7 @@ def extract_channel_playlists(channel_url: str, use_cache: bool = True) -> list[
             return cached
 
     # Fetch from yt-dlp
-    data = _extract_info(url, flat=True)
+    data = _extract_info(url)
 
     playlists = []
     for entry in data.get("entries", []):

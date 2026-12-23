@@ -1,4 +1,5 @@
 """SQLite-based cache for YouTube metadata to minimize API calls."""
+# this_file: ytrix/cache.py
 
 import sqlite3
 from collections.abc import Generator
@@ -192,22 +193,6 @@ def get_cached_playlist(playlist_id: str) -> Playlist | None:
 # --- Video caching ---
 
 
-def cache_video(video: Video) -> None:
-    """Cache video metadata."""
-    init_db()
-    now = _now()
-    expires = _expires(TTL_VIDEO_METADATA)
-
-    with get_connection() as conn:
-        conn.execute(
-            """
-            INSERT OR REPLACE INTO videos (id, title, channel, upload_date, fetched_at, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?)
-            """,
-            (video.id, video.title, video.channel, video.upload_date, now, expires),
-        )
-
-
 def cache_videos(videos: list[Video]) -> None:
     """Cache multiple videos efficiently."""
     if not videos:
@@ -225,26 +210,6 @@ def cache_videos(videos: list[Video]) -> None:
             [(v.id, v.title, v.channel, v.upload_date, now, expires) for v in videos],
         )
     logger.debug("Cached {} videos", len(videos))
-
-
-def get_cached_video(video_id: str) -> Video | None:
-    """Get video from cache if valid."""
-    init_db()
-    with get_connection() as conn:
-        row = conn.execute(
-            "SELECT * FROM videos WHERE id = ? AND expires_at >= ?",
-            (video_id, _now()),
-        ).fetchone()
-
-    if row:
-        return Video(
-            id=row["id"],
-            title=row["title"],
-            channel=row["channel"],
-            position=0,
-            upload_date=row["upload_date"],
-        )
-    return None
 
 
 # --- Playlist videos caching ---

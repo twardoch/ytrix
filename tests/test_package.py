@@ -1,4 +1,5 @@
 """Tests for ytrix package exports."""
+# this_file: tests/test_package.py
 
 import sys
 from unittest.mock import patch

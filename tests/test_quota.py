@@ -1,5 +1,4 @@
 """Tests for ytrix.quota module."""
-
 # this_file: tests/test_quota.py
 
 from ytrix.quota import (
@@ -8,7 +7,6 @@ from ytrix.quota import (
     QuotaEstimate,
     QuotaTracker,
     can_afford_operation,
-    estimate_batch_copy,
     estimate_copy_cost,
     format_quota_warning,
     get_quota_summary,
@@ -98,37 +96,6 @@ class TestQuotaEstimate:
         assert breakdown["playlist_creates"] == 100
         assert breakdown["video_adds"] == 250
         assert breakdown["total"] == 350
-
-
-class TestEstimateBatchCopy:
-    """Tests for estimate_batch_copy function."""
-
-    def test_basic_copy(self) -> None:
-        """Estimates basic batch copy."""
-        estimate = estimate_batch_copy(num_playlists=3, total_videos=30)
-        assert estimate.playlist_creates == 3
-        assert estimate.video_adds == 30
-        assert estimate.total == 3 * 50 + 30 * 50  # 1,650
-
-    def test_with_skip(self) -> None:
-        """Reduces creates when skipping existing."""
-        estimate = estimate_batch_copy(num_playlists=5, total_videos=50, skip_existing=2)
-        assert estimate.playlist_creates == 3
-        assert estimate.video_adds == 50
-
-    def test_with_updates(self) -> None:
-        """Counts updates instead of creates."""
-        estimate = estimate_batch_copy(num_playlists=5, total_videos=50, update_existing=2)
-        assert estimate.playlist_creates == 3
-        assert estimate.playlist_updates == 2
-
-    def test_skip_and_update(self) -> None:
-        """Handles both skip and update."""
-        estimate = estimate_batch_copy(
-            num_playlists=10, total_videos=100, skip_existing=3, update_existing=4
-        )
-        assert estimate.playlist_creates == 3
-        assert estimate.playlist_updates == 4
 
 
 class TestFormatQuotaWarning:
@@ -257,14 +224,6 @@ class TestQuotaTracker:
         tracker = QuotaTracker()
         tracker.record("playlists.insert")  # 50 units
         assert tracker.check_and_warn() is None
-
-    def test_reset(self) -> None:
-        """Reset clears all usage."""
-        tracker = QuotaTracker()
-        tracker.record("playlists.insert")
-        tracker.reset()
-        assert tracker.used == 0
-        assert len(tracker.operations) == 0
 
     def test_summary(self) -> None:
         """Summary returns all tracking info."""

@@ -9,38 +9,24 @@ Note: Context switching is ToS-compliant when used for distinct purposes
 (e.g., dev vs prod) within quota_groups. Using multiple projects to
 circumvent quota limits for a single purpose violates Google ToS.
 """
+# this_file: ytrix/projects.py
 
 from __future__ import annotations
 
 import json
-import os
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, TypedDict
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from ytrix.auth import load_credentials
 from ytrix.config import Config, ProjectConfig, get_config_dir, get_token_path
+from ytrix.info import get_proxy_url
 from ytrix.logging import logger
 from ytrix.quota import DAILY_QUOTA_LIMIT
-
-
-def get_api_proxy_url() -> str | None:
-    """Get proxy URL for API calls from environment variables.
-
-    Uses the same Webshare rotating proxy config as yt-dlp.
-    """
-    user = os.getenv("WEBSHARE_PROXY_USER")
-    password = os.getenv("WEBSHARE_PROXY_PASS")
-    host = os.getenv("WEBSHARE_DOMAIN_NAME")
-    port = os.getenv("WEBSHARE_PROXY_PORT")
-
-    if not all([user, password, host, port]):
-        return None
-
-    return f"http://{user}:{password}@{host}:{port}"
 
 
 def _create_proxied_http() -> Any:
@@ -51,7 +37,7 @@ def _create_proxied_http() -> Any:
     """
     import httplib2
 
-    proxy_url = get_api_proxy_url()
+    proxy_url = get_proxy_url()
     if not proxy_url:
         return httplib2.Http(timeout=60)
 
@@ -80,6 +66,40 @@ RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 # Number of consecutive rate limits before marking project for cooldown
 # Set to 1 for immediate project rotation on rate limit
 RATE_LIMIT_THRESHOLD = 1
+
+
+class ProjectStatus(TypedDict):
+    """Project configuration and current usage."""
+
+    name: str
+    current: bool
+    quota_group: str
+    environment: str
+    priority: int
+    quota_used: int
+    quota_remaining: int
+    quota_limit: int
+    is_exhausted: bool
+
+
+class ProjectQuota(TypedDict):
+    """One project's contribution to group quota."""
+
+    name: str
+    used: int
+    remaining: int
+    exhausted: int
+
+
+class TotalQuota(TypedDict):
+    """Available quota for one group."""
+
+    quota_group: str
+    num_projects: int
+    total_limit: int
+    total_used: int
+    total_remaining: int
+    projects: list[ProjectQuota]
 
 
 @dataclass
@@ -160,15 +180,12 @@ class ProjectManager:
         project = manager.current_project
         client = manager.get_client()
 
-        # Record quota usage
-        manager.record_quota(50)
-
         # Handle quota exceeded error
         if manager.handle_quota_exhausted():
             client = manager.get_client()  # New client for next project
         else:
             # All projects in group exhausted
-            raise QuotaExceededError(...)
+            raise RuntimeError("Quota exhausted")
     """
 
     config: Config
@@ -258,19 +275,6 @@ class ProjectManager:
         """Get quota state for a specific project."""
         return self._states.get(project_name, ProjectState(name=project_name))
 
-    def record_quota(self, units: int) -> None:
-        """Record quota usage for current project."""
-        state = self.current_state
-        state.quota_used += units
-        logger.debug(
-            "Project '{}': +{} units (total: {}/{})",
-            state.name,
-            units,
-            state.quota_used,
-            DAILY_QUOTA_LIMIT,
-        )
-        self._save_state()
-
     def mark_exhausted(self, error_msg: str | None = None) -> None:
         """Mark current project as quota-exhausted."""
         state = self.current_state
@@ -307,15 +311,12 @@ class ProjectManager:
         quota_group = current_project.quota_group
 
         # Find candidates in same quota_group
-        candidates = self._get_candidates(quota_group)
+        candidates = self.config.get_projects_by_quota_group(quota_group)
         available = [
             c
             for c in candidates
-            if not self._states.get(c.name, ProjectState(name=c.name)).is_exhausted
+            if c.name != project_name and not self.get_state(c.name).is_exhausted
         ]
-
-        # Exclude current project
-        available = [c for c in available if c.name != project_name]
 
         if not available:
             logger.error(
@@ -337,16 +338,6 @@ class ProjectManager:
         )
         self._save_state()
         return True
-
-    def _get_candidates(self, quota_group: str) -> list[ProjectConfig]:
-        """Get projects in a quota group, sorted by priority."""
-        return self.config.get_projects_by_quota_group(quota_group)
-
-    # Backwards compatibility alias
-    def rotate_on_quota_exceeded(self) -> bool:
-        """Deprecated: Use handle_quota_exhausted() instead."""
-        logger.warning("rotate_on_quota_exceeded() is deprecated, use handle_quota_exhausted()")
-        return self.handle_quota_exhausted()
 
     def handle_rate_limited(self, project_name: str | None = None) -> bool:
         """Handle rate limit (429) by potentially switching to another project.
@@ -395,14 +386,13 @@ class ProjectManager:
         # Try to switch to another available project
         current_project = self.config.get_project(project_name)
         quota_group = current_project.quota_group
-        candidates = self._get_candidates(quota_group)
+        candidates = self.config.get_projects_by_quota_group(quota_group)
 
         # Find available projects (not exhausted AND not in cooldown)
         available = [
             c
             for c in candidates
-            if c.name != project_name
-            and self._states.get(c.name, ProjectState(name=c.name)).is_available()
+            if c.name != project_name and self.get_state(c.name).is_available()
         ]
 
         if not available:
@@ -430,65 +420,6 @@ class ProjectManager:
         if state.rate_limit_hits > 0:
             state.reset_rate_limits()
             logger.debug("Reset rate limit counters for project '{}'", state.name)
-
-    def rotate_project(self) -> bool:
-        """Rotate to next available project for load distribution.
-
-        Use this for proactive round-robin distribution across projects.
-        Cycles through projects in order, wrapping around at the end.
-
-        Returns:
-            True if rotated to a different project.
-            False if no other projects available or only one project.
-        """
-        names = self.project_names
-        if len(names) <= 1:
-            return False
-
-        current_name = self.current_project.name
-        quota_group = self.current_project.quota_group
-
-        # Get names of available projects in same quota group
-        available_names = set()
-        for c in self._get_candidates(quota_group):
-            state = self._states.get(c.name, ProjectState(name=c.name))
-            if c.name != current_name and state.is_available():
-                available_names.add(c.name)
-
-        if not available_names:
-            return False
-
-        # True round-robin: start from current position and find next available
-        current_idx = names.index(current_name)
-        for i in range(1, len(names)):
-            next_idx = (current_idx + i) % len(names)
-            next_name = names[next_idx]
-            if next_name in available_names:
-                self._current_index = next_idx
-                self._client = None
-                self._credentials = None
-                logger.debug("Rotated to project '{}' (round-robin)", next_name)
-                return True
-
-        return False
-
-    def invalidate_client(self) -> None:
-        """Invalidate cached client to force recreation.
-
-        Call this to get a new HTTP connection (and potentially new proxy IP).
-        """
-        self._client = None
-        logger.debug("Invalidated client cache for project '{}'", self.current_project.name)
-
-    def get_available_project_count(self) -> int:
-        """Get count of available projects (not exhausted, not in cooldown)."""
-        quota_group = self.current_project.quota_group
-        candidates = self._get_candidates(quota_group)
-        return sum(
-            1
-            for c in candidates
-            if self._states.get(c.name, ProjectState(name=c.name)).is_available()
-        )
 
     def select_project(self, name: str) -> None:
         """Manually select a project by name.
@@ -545,11 +476,7 @@ class ProjectManager:
             candidates = [p for p in candidates if p.environment == environment]
 
         # Filter out exhausted projects
-        candidates = [
-            p
-            for p in candidates
-            if not self._states.get(p.name, ProjectState(name=p.name)).is_exhausted
-        ]
+        candidates = [p for p in candidates if not self.get_state(p.name).is_exhausted]
 
         if not candidates:
             filters = []
@@ -576,49 +503,8 @@ class ProjectManager:
             return self._credentials
 
         project = self.current_project
-        token_path = get_token_path(project.name)
-
-        from google.oauth2.credentials import Credentials as GoogleCredentials
-        from google_auth_oauthlib.flow import InstalledAppFlow
-
-        SCOPES = ["https://www.googleapis.com/auth/youtube"]
-        creds: GoogleCredentials | None = None
-
-        if token_path.exists():
-            with open(token_path) as f:
-                token_data = json.load(f)
-            creds = GoogleCredentials.from_authorized_user_info(token_data, SCOPES)
-
-        if not creds or not creds.valid:
-            if creds and creds.expired and creds.refresh_token:
-                from google.auth.transport.requests import Request
-
-                creds.refresh(Request())
-            else:
-                client_config = {
-                    "installed": {
-                        "client_id": project.client_id,
-                        "client_secret": project.client_secret,
-                        "auth_uri": "https://accounts.google.com/o/oauth2/auth",
-                        "token_uri": "https://oauth2.googleapis.com/token",
-                        "redirect_uris": ["http://localhost"],
-                    }
-                }
-                flow = InstalledAppFlow.from_client_config(client_config, SCOPES)
-                creds = flow.run_local_server(port=0)
-
-            # Save token
-            if creds is not None:
-                with open(token_path, "w") as f:
-                    json.dump(json.loads(creds.to_json()), f)
-                token_path.chmod(0o600)
-
-        if creds is None:
-            msg = f"Failed to obtain credentials for project '{project.name}'"
-            raise RuntimeError(msg)
-
-        self._credentials = creds
-        return creds
+        self._credentials = load_credentials(get_token_path(project.name), project)
+        return self._credentials
 
     def get_client(self) -> Any:
         """Get YouTube API client for current project.
@@ -641,14 +527,14 @@ class ProjectManager:
         self._client = build("youtube", "v3", http=authed_http)
         return self._client
 
-    def status_summary(self) -> list[dict[str, str | int | bool]]:
+    def status_summary(self) -> list[ProjectStatus]:
         """Get status summary for all projects, grouped by quota_group."""
         self._check_quota_reset()
-        result: list[dict[str, str | int | bool]] = []
+        result: list[ProjectStatus] = []
         current_name = self.current_project.name
 
         for name in self.project_names:
-            state = self._states.get(name, ProjectState(name=name))
+            state = self.get_state(name)
             project = self.config.get_project(name)
             result.append(
                 {
@@ -665,10 +551,10 @@ class ProjectManager:
             )
 
         # Sort by quota_group, then priority
-        result.sort(key=lambda x: (str(x.get("quota_group", "")), int(x.get("priority", 0))))
+        result.sort(key=lambda x: (x["quota_group"], x["priority"]))
         return result
 
-    def total_available_quota(self, quota_group: str | None = None) -> dict[str, Any]:
+    def total_available_quota(self, quota_group: str | None = None) -> TotalQuota:
         """Get total available quota across all projects in a quota group.
 
         Args:
@@ -685,10 +571,10 @@ class ProjectManager:
         projects_in_group = self.config.get_projects_by_quota_group(quota_group)
         total_remaining = 0
         total_used = 0
-        project_details: list[dict[str, str | int]] = []
+        project_details: list[ProjectQuota] = []
 
         for project in projects_in_group:
-            state = self._states.get(project.name, ProjectState(name=project.name))
+            state = self.get_state(project.name)
             remaining = max(0, DAILY_QUOTA_LIMIT - state.quota_used)
             if not state.is_exhausted:
                 total_remaining += remaining

@@ -1,4 +1,5 @@
 """Tests for ytrix.config."""
+# this_file: tests/test_config.py
 
 import tomllib
 from pathlib import Path
@@ -393,40 +394,3 @@ class TestConfigQuotaGroupHelpers:
         )
         result = config.get_projects_by_quota_group("nonexistent")
         assert result == []
-
-    def test_get_quota_groups(self) -> None:
-        """get_quota_groups returns unique sorted groups."""
-        config = Config(
-            channel_id="UC123",
-            projects=[
-                ProjectConfig(
-                    name="p1",
-                    client_id="id1",
-                    client_secret="s1",
-                    quota_group="personal",
-                ),
-                ProjectConfig(
-                    name="p2",
-                    client_id="id2",
-                    client_secret="s2",
-                    quota_group="personal",
-                ),
-                ProjectConfig(
-                    name="p3",
-                    client_id="id3",
-                    client_secret="s3",
-                    quota_group="client-a",
-                ),
-            ],
-        )
-        groups = config.get_quota_groups()
-        assert groups == ["client-a", "personal"]  # Sorted
-
-    def test_get_quota_groups_legacy(self) -> None:
-        """get_quota_groups returns 'default' for legacy config."""
-        config = Config(
-            channel_id="UC123",
-            oauth=OAuthConfig(client_id="id", client_secret="s"),
-        )
-        groups = config.get_quota_groups()
-        assert groups == ["default"]

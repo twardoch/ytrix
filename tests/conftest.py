@@ -4,6 +4,7 @@ The autouse fixtures keep every test hermetic: HOME points at a temporary
 directory, module-level state is reset, and neither the OAuth browser flow nor
 the network can be reached. Tests marked ``integration`` keep network access.
 """
+# this_file: tests/conftest.py
 
 import json
 import os
