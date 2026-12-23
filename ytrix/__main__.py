@@ -288,7 +288,7 @@ class YtrixCLI:
                 setup_text = resources.files("ytrix").joinpath("SETUP.txt").read_text()
                 print(setup_text)  # Use print() to avoid Rich markup interpretation
             except Exception:
-                console.print("  See: https://github.com/fontlabtv/ytrix for setup instructions")
+                console.print("  See: https://github.com/twardoch/ytrix for setup instructions")
         return None
 
     def cache_stats(self) -> dict[str, Any] | None:
@@ -1431,11 +1431,35 @@ priority = {priority}
         if not self._json:
             console.print(f"Found: {source.title} ({len(source.videos)} videos)")
 
+        # A dry run needs neither credentials nor deduplication, so it works before setup
+        if dry_run:
+            playlist_title = title or source.title
+            result: dict[str, Any] = {
+                "dry_run": True,
+                "title": playlist_title,
+                "privacy": privacy,
+                "description": source.description,
+                "video_count": len(source.videos),
+                "videos": [{"id": v.id, "title": v.title} for v in source.videos],
+                "quota_estimate": estimate_copy_cost(len(source.videos)).breakdown(),
+            }
+            if self._json:
+                return self._output(result)
+            console.print("[yellow]Dry run - would create:[/yellow]")
+            console.print(f"  Title: {playlist_title}")
+            console.print(f"  Privacy: {privacy}")
+            console.print(f"  Videos: {len(source.videos)}")
+            for v in source.videos[:5]:
+                console.print(f"    - {v.title[:50]}")
+            if len(source.videos) > 5:
+                console.print(f"    ... and {len(source.videos) - 5} more")
+            return None
+
         config = load_config()
 
         # Deduplication check
         match_result = None
-        if dedup and not dry_run:
+        if dedup:
             if not self._json:
                 console.print("[blue]Checking for duplicates...[/blue]")
             target_playlists = load_target_playlists_with_videos(config.channel_id)
@@ -1480,40 +1504,10 @@ priority = {priority}
             estimate = estimate_copy_cost(num_videos, create_playlist=True)
 
         can_afford, quota_msg = can_afford_operation(estimate)
-        if not can_afford and not dry_run:
+        if not can_afford:
             if not self._json:
                 console.print(f"[red]{quota_msg}[/red]")
             raise ValueError(quota_msg)
-
-        if dry_run:
-            playlist_title = title or source.title
-            result: dict[str, Any] = {
-                "dry_run": True,
-                "title": playlist_title,
-                "privacy": privacy,
-                "description": source.description,
-                "video_count": len(source.videos),
-                "videos": [{"id": v.id, "title": v.title} for v in source.videos],
-                "quota_estimate": estimate.breakdown(),
-            }
-            if match_result:
-                result["dedup"] = {
-                    "match_type": match_result.match_type.value,
-                    "overlap_percent": match_result.overlap_percent,
-                }
-                if match_result.target_playlist:
-                    result["dedup"]["target_playlist_id"] = match_result.target_playlist.id
-            if self._json:
-                return self._output(result)
-            console.print("[yellow]Dry run - would create:[/yellow]")
-            console.print(f"  Title: {playlist_title}")
-            console.print(f"  Privacy: {privacy}")
-            console.print(f"  Videos: {len(source.videos)}")
-            for v in source.videos[:5]:
-                console.print(f"    - {v.title[:50]}")
-            if len(source.videos) > 5:
-                console.print(f"    ... and {len(source.videos) - 5} more")
-            return None
 
         client = self._get_youtube_client(config)
 

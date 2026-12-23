@@ -1,5 +1,6 @@
 """Smoke tests for ytrix CLI commands."""
 
+import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock, patch
@@ -8,6 +9,7 @@ import pytest
 
 from ytrix import __version__
 from ytrix.__main__ import YtrixCLI
+from ytrix.config import Config, OAuthConfig
 from ytrix.models import Playlist, Video
 
 
@@ -19,7 +21,7 @@ class TestCLIEntryPoint:
         import subprocess
 
         result = subprocess.run(
-            ["uv", "run", "python", "-m", "ytrix"],
+            [sys.executable, "-m", "ytrix"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -32,7 +34,7 @@ class TestCLIEntryPoint:
         import subprocess
 
         result = subprocess.run(
-            ["uv", "run", "python", "-m", "ytrix", "version"],
+            [sys.executable, "-m", "ytrix", "version"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -45,7 +47,7 @@ class TestCLIEntryPoint:
         import subprocess
 
         result = subprocess.run(
-            ["uv", "run", "python", "-m", "ytrix", "help"],
+            [sys.executable, "-m", "ytrix", "help"],
             capture_output=True,
             text=True,
             timeout=30,
@@ -117,13 +119,12 @@ class TestCLICommands:
 
 
 @pytest.fixture
-def mock_config():
-    """Mock config loading."""
-    config = MagicMock()
-    config.channel_id = "UCtest123"
-    config.oauth.client_id = "test-id"
-    config.oauth.client_secret = "test-secret"
-    return config
+def mock_config() -> Config:
+    """Real single-project config, so the legacy (patched) client path is taken."""
+    return Config(
+        channel_id="UCtest123",
+        oauth=OAuthConfig(client_id="test-id", client_secret="test-secret"),
+    )
 
 
 @pytest.fixture
@@ -351,6 +352,7 @@ class TestList:
             patch("ytrix.__main__.load_config", return_value=mock_config),
             patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
             patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.__main__.extractor.get_video_count", side_effect=RuntimeError("private")),
             patch("ytrix.__main__.api.get_playlist_videos", return_value=videos),
         ):
             cli.ls(count=True)
@@ -374,6 +376,7 @@ class TestList:
             patch("ytrix.__main__.load_config", return_value=mock_config),
             patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
             patch("ytrix.__main__.api.list_my_playlists", return_value=playlists),
+            patch("ytrix.__main__.extractor.get_video_count", side_effect=RuntimeError("private")),
             patch("ytrix.__main__.api.get_playlist_videos", return_value=videos),
         ):
             cli_json.ls(count=True)
@@ -484,6 +487,7 @@ class TestPlist2mlist:
             patch("ytrix.__main__.load_config", return_value=mock_config),
             patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
             patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist),
+            patch("ytrix.__main__.load_target_playlists_with_videos", return_value=[]),
             patch("ytrix.__main__.api.create_playlist", return_value="PLnew123"),
             patch("ytrix.__main__.api.add_video_to_playlist"),
         ):
@@ -605,6 +609,7 @@ class TestPlist2mlistFlags:
             patch("ytrix.__main__.load_config", return_value=mock_config),
             patch("ytrix.__main__.api.get_youtube_client", return_value=mock_client),
             patch("ytrix.__main__.extractor.extract_playlist", return_value=source_playlist),
+            patch("ytrix.__main__.load_target_playlists_with_videos", return_value=[]),
             patch("ytrix.__main__.api.create_playlist", return_value="PLnew") as mock_create,
             patch("ytrix.__main__.api.add_video_to_playlist"),
         ):

@@ -1,11 +1,72 @@
-"""Shared pytest fixtures for ytrix tests."""
+"""Shared pytest fixtures for ytrix tests.
+
+The autouse fixtures keep every test hermetic: HOME points at a temporary
+directory, module-level state is reset, and neither the OAuth browser flow nor
+the network can be reached. Tests marked ``integration`` keep network access.
+"""
 
 import json
+import os
+import socket
+from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
 
-import pytest
-from googleapiclient.errors import HttpError
+# ytrix reads proxy settings at import time, so neutralise them before importing it.
+# Empty values also stop python-dotenv from filling them in from a local .env file.
+for _name in (
+    "WEBSHARE_PROXY_USER",
+    "WEBSHARE_PROXY_PASS",
+    "WEBSHARE_DOMAIN_NAME",
+    "WEBSHARE_PROXY_PORT",
+):
+    os.environ[_name] = ""
+
+import pytest  # noqa: E402
+from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: E402
+from googleapiclient.errors import HttpError  # noqa: E402
+
+from ytrix import api, extractor, gcptrix, info, projects, quota  # noqa: E402
+
+# --- Isolation (autouse) ---
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(tmp_path_factory: pytest.TempPathFactory, monkeypatch: Any) -> Path:
+    """Point HOME at an empty directory so tests never touch the real ~/.ytrix."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+@pytest.fixture(autouse=True)
+def reset_module_state(monkeypatch: Any) -> None:
+    """Give each test fresh module-level singletons, restored afterwards."""
+    monkeypatch.setattr(projects, "_manager", None)
+    monkeypatch.setattr(quota, "_tracker", quota.QuotaTracker())
+    monkeypatch.setattr(api, "_throttler", api.Throttler(delay_ms=0))
+    ytdlp_throttler = info.Throttler(delay_ms=0)
+    monkeypatch.setattr(info, "_ytdlp_throttler", ytdlp_throttler)
+    monkeypatch.setattr(extractor, "_ytdlp_throttler", ytdlp_throttler)
+    monkeypatch.setattr(info, "_subtitle_throttler", info.Throttler(delay_ms=0))
+    monkeypatch.setattr(info, "_rate_limit_config", info.YtdlpRateLimitConfig())
+    monkeypatch.setattr(gcptrix, "_verbose", False)
+
+
+@pytest.fixture(autouse=True)
+def no_external_access(request: pytest.FixtureRequest, monkeypatch: Any) -> None:
+    """Fail loudly instead of opening an OAuth browser tab or a network connection."""
+    if request.node.get_closest_marker("integration"):
+        return
+
+    def blocked(*_args: Any, **_kwargs: Any) -> Any:
+        pytest.fail("Test tried to reach an external service")
+
+    monkeypatch.setattr(InstalledAppFlow, "run_local_server", blocked)
+    monkeypatch.setattr(socket, "getaddrinfo", blocked)
+    monkeypatch.setattr(socket, "create_connection", blocked)
+
 
 # --- HTTP Error Fixtures ---
 

@@ -777,6 +777,11 @@ class TestQuotaGroupHandling:
 class TestRateLimitHandling:
     """Tests for rate limit handling and project rotation on 429 errors."""
 
+    @pytest.fixture(autouse=True)
+    def threshold_of_three(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Pin the threshold so accumulation below it is testable (default is 1)."""
+        monkeypatch.setattr("ytrix.projects.RATE_LIMIT_THRESHOLD", 3)
+
     @pytest.fixture
     def multi_project_config(self) -> Config:
         """Create a multi-project config for rate limit tests."""
@@ -802,7 +807,7 @@ class TestRateLimitHandling:
         assert not state.record_rate_limit()
         assert state.rate_limit_hits == 2
 
-        # Third hit exceeds threshold (default is 3)
+        # Third hit exceeds threshold (pinned to 3)
         assert state.record_rate_limit()
         assert state.rate_limit_hits == 3
         assert state.is_in_cooldown()
@@ -838,7 +843,7 @@ class TestRateLimitHandling:
         with patch("ytrix.projects.get_config_dir", return_value=tmp_path):
             manager = ProjectManager(multi_project_config)
 
-            # Hit rate limit threshold (default 3)
+            # Hit rate limit threshold (pinned to 3)
             manager.handle_rate_limited()
             manager.handle_rate_limited()
             result = manager.handle_rate_limited()
