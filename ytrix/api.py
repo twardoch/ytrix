@@ -341,6 +341,7 @@ class BatchOperationHandler:
         content.append(f"Error: {error.message}\n\n", style="dim")
         content.append("To resume later: ", style="dim")
         content.append("ytrix plists2mlists <file> --resume", style="bold")
+        content.append(" (repeat --project if you used it)", style="dim")
 
         panel = Panel(
             content,

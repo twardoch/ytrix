@@ -10,7 +10,7 @@
 | google-auth-oauthlib     | >=1.1.0    | OAuth2 authentication | Required for YouTube API user authorization              |
 | google-auth              | >=2.23.0   | OAuth2 credentials    | Loads and refreshes cached tokens                        |
 | google-auth-httplib2     | >=0.1.1    | Authorised transport  | Lets API calls go through an httplib2 proxy              |
-| httplib2                 | >=0.22.0   | HTTP transport        | Transport used by the Google client; proxy support       |
+| httplib2                 | >=0.22,<0.33 | HTTP transport        | Transport used by the Google client; proxy support       |
 | PySocks                  | >=1.7.1    | API proxy routing     | Required for httplib2 to use a configured proxy          |
 | tzdata                   | any        | Pacific quota reset   | Supplies timezone rules when the OS has no zone database |
 | yt-dlp                   | >=2024.1.0 | Metadata extraction   | No API quota usage, handles edge cases (private/deleted) |
