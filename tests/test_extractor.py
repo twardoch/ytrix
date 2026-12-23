@@ -428,3 +428,68 @@ class TestExtractChannelPlaylistsWithVideos:
         assert playlists[0].videos == []
         # Second playlist should have videos
         assert len(playlists[1].videos) == 1
+
+
+@pytest.mark.parametrize("parallel", [False, True])
+def test_channel_preserves_order_and_unavailable_playlists(parallel: bool) -> None:
+    channel = "https://www.youtube.com/@artist/playlists"
+    ids = ["PLfirst", "PLprivate", "PLdeleted"]
+
+    def extract(url: str, download: bool) -> dict:
+        if url == channel:
+            return {"entries": [{"id": pid} for pid in ids]}
+        if url.endswith("PLfirst"):
+            return {"entries": [{"id": "video"}]}
+        if url.endswith("PLprivate"):
+            raise RuntimeError("private")
+        raise RuntimeError()
+
+    ydl = _mock_ydl(None)
+    ydl.extract_info.side_effect = extract
+    with patch("ytrix.extractor.YoutubeDL", return_value=ydl):
+        playlists = extract_channel_playlists_with_videos(channel, parallel=parallel)
+    assert [p.id for p in playlists] == ids
+    assert [[v.id for v in p.videos] for p in playlists] == [["video"], [], []]
+    assert ydl.extract_info.call_count == 4
+
+
+def test_bypass_channel_cache_removes_stale_playlists() -> None:
+    ydl = _mock_ydl(None)
+    ydl.extract_info.side_effect = [{"entries": [{"id": "PLold"}]}, {}, {}]
+    with patch("ytrix.extractor.YoutubeDL", return_value=ydl):
+        assert extract_channel_playlists("@empty")[0].id == "PLold"
+        assert extract_channel_playlists("@empty", use_cache=False) == []
+        assert extract_channel_playlists_with_videos("@empty") == []
+    assert ydl.extract_info.call_count == 3
+
+
+def test_bypass_playlist_cache_updates_stored_videos() -> None:
+    ydl = _mock_ydl(None)
+    ydl.extract_info.side_effect = [{"entries": [{"id": vid}]} for vid in ("old", "new")]
+    with patch("ytrix.extractor.YoutubeDL", return_value=ydl):
+        assert get_playlist_video_ids("PLtest") == {"old"}
+        extract_playlist("PLtest", use_cache=False)
+        assert get_playlist_video_ids("PLtest") == {"new"}
+    assert ydl.extract_info.call_count == 2
+
+
+def test_rate_limit_exhaustion_preserves_exception() -> None:
+    ydl = _mock_ydl(None)
+    ydl.extract_info.side_effect = RuntimeError("HTTP Error 429: Too Many Requests")
+    with (
+        patch("ytrix.extractor.YoutubeDL", return_value=ydl),
+        patch("ytrix.extractor.time.sleep") as sleep,
+        pytest.raises(RuntimeError, match="429"),
+    ):
+        extract_playlist("PLtest")
+    assert ydl.extract_info.call_count == 5
+    assert sleep.call_count >= 4
+    assert cache.get_cached_playlist_with_videos("PLtest") is None
+
+
+def test_zero_attempts_does_not_contact_youtube() -> None:
+    from ytrix.extractor import _extract_info
+
+    with patch("ytrix.extractor.YoutubeDL") as ydl, pytest.raises(RuntimeError, match="0 attempts"):
+        _extract_info("https://www.youtube.com/@empty/playlists", max_retries=0)
+    ydl.assert_not_called()

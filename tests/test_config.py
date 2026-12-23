@@ -394,3 +394,16 @@ class TestConfigQuotaGroupHelpers:
         )
         result = config.get_projects_by_quota_group("nonexistent")
         assert result == []
+
+
+@pytest.mark.parametrize(
+    ("configured", "group", "expected"),
+    [(True, "default", ["default"]), (True, "other", []), (False, "default", [])],
+)
+def test_legacy_quota_group(configured, group, expected) -> None:
+    oauth = OAuthConfig(client_id="id", client_secret="secret") if configured else None
+    config = Config(channel_id="UC123", oauth=oauth)
+    projects = config.get_projects_by_quota_group(group)
+    assert [project.name for project in projects] == expected
+    if projects:
+        assert projects == [config.get_project()]

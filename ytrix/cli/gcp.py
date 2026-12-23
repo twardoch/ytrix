@@ -129,8 +129,7 @@ class GcpCLI(BaseCLI):
                 labels = gcptrix.get_project_labels(source_project, dry_run)
                 if labels:
                     gcptrix.set_project_labels(new_project_id, labels, dry_run)
-                    if not dry_run:
-                        self._gcp_message(f"  Copied {len(labels)} labels")
+                    self._gcp_message(f"  Copied {len(labels)} labels")
             except gcptrix.GcloudError as e:
                 self._gcp_message(f"[yellow]Warning: Could not copy labels: {e}[/yellow]")
 
@@ -141,8 +140,7 @@ class GcpCLI(BaseCLI):
                 billing_account = billing_info.get("billingAccountName", "").split("/")[-1]
                 if billing_account:
                     gcptrix.link_billing(new_project_id, billing_account, dry_run)
-                    if not dry_run:
-                        self._gcp_message(f"  Linked billing account: {billing_account}")
+                    self._gcp_message(f"  Linked billing account: {billing_account}")
         except gcptrix.GcloudError as e:
             self._gcp_message(f"[yellow]Warning: Could not configure billing: {e}[/yellow]")
 

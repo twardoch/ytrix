@@ -152,3 +152,11 @@ class TestExtractPlaylistId:
         assert extract_playlist_id("UUabc123def456") == "UUabc123def456"  # Uploads
         assert extract_playlist_id("LLabc123") == "LLabc123"  # Liked
         assert extract_playlist_id("RDabc") == "RDabc"  # Mix (short)
+
+
+@pytest.mark.parametrize(
+    ("query", "error"), [("list=", "No playlist ID"), ("playlist=PL123", "Invalid characters")]
+)
+def test_url_requires_nonempty_list_parameter(query, error):
+    with pytest.raises(InvalidPlaylistError, match=error):
+        extract_playlist_id(f"https://youtube.com/watch?v=abc&{query}")

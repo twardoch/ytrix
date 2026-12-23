@@ -564,60 +564,34 @@ class TestUpdatePlaylistFields:
 class TestGetCredentials:
     """Tests for get_credentials function."""
 
-    def test_loads_credentials_from_token_file(self, tmp_path: Path) -> None:
-        """Loads credentials from existing token file."""
-        from ytrix.config import Config, OAuthConfig
+    def test_refreshes_then_reuses_expired_credentials(self) -> None:
+        """Refresh once, tighten permissions, and load the saved token offline."""
+        from ytrix.config import Config, get_token_path
 
-        config = Config(
-            channel_id="UC123",
-            oauth=OAuthConfig(client_id="id1", client_secret="s1"),
+        config = Config(channel_id="UC123")
+        token_path = get_token_path()
+        token_path.write_text(
+            json.dumps(
+                {
+                    "token": "expired",
+                    "refresh_token": "rt",
+                    "client_id": "id1",
+                    "client_secret": "s1",
+                    "expiry": "2000-01-01T00:00:00Z",
+                }
+            )
         )
-        token_path = tmp_path / "token.json"
-        token_path.write_text('{"token": "test", "refresh_token": "rt"}')
+        token_path.chmod(0o644)
+        with patch("google.auth.transport.requests.Request") as request:
+            request.return_value.return_value = MagicMock(
+                status=200, data=b'{"access_token":"new","expires_in":3600}'
+            )
+            assert get_credentials(config).token == "new"
+            assert get_credentials(config).token == "new"
+            request.return_value.assert_called_once()
 
-        mock_creds = MagicMock()
-        mock_creds.valid = True
-
-        with (
-            patch("ytrix.api.get_token_path", return_value=token_path),
-            patch(
-                "ytrix.auth.Credentials.from_authorized_user_info",
-                return_value=mock_creds,
-            ),
-        ):
-            result = get_credentials(config)
-            assert result is mock_creds
-
-    def test_refreshes_expired_credentials(self, tmp_path: Path) -> None:
-        """Refreshes credentials when expired."""
-        from ytrix.config import Config, OAuthConfig
-
-        config = Config(
-            channel_id="UC123",
-            oauth=OAuthConfig(client_id="id1", client_secret="s1"),
-        )
-        token_path = tmp_path / "token.json"
-        token_path.write_text('{"token": "test", "refresh_token": "rt"}')
-
-        mock_creds = MagicMock()
-        mock_creds.valid = False
-        mock_creds.expired = True
-        mock_creds.refresh_token = "rt"
-        mock_creds.to_json.return_value = '{"token": "new"}'
-
-        mock_request = MagicMock()
-
-        with (
-            patch("ytrix.api.get_token_path", return_value=token_path),
-            patch(
-                "ytrix.auth.Credentials.from_authorized_user_info",
-                return_value=mock_creds,
-            ),
-            patch("google.auth.transport.requests.Request", return_value=mock_request),
-        ):
-            result = get_credentials(config)
-            mock_creds.refresh.assert_called_once_with(mock_request)
-            assert result is mock_creds
+        assert token_path.stat().st_mode & 0o777 == 0o600
+        assert json.loads(token_path.read_text())["token"] == "new"
 
     def test_new_token_is_private_before_writing(self, tmp_path: Path) -> None:
         """A new token must never be readable by other users."""
@@ -739,3 +713,49 @@ class TestReorderPositionLogic:
 
         # Should have called update
         mock_client.playlistItems().update.assert_called()
+
+
+@pytest.mark.parametrize("content", [b"{}", b"unavailable"])
+def test_unrecognized_http_error_without_details(content: bytes) -> None:
+    exc = HttpError(MagicMock(status=409, reason="Conflict"), content)
+    error = classify_error(exc)
+    assert error.category is ErrorCategory.UNKNOWN
+    assert error.status_code == 409 and error.reason is None
+    assert not error.retryable and "Conflict" in error.message
+
+
+def test_create_playlist_exhausts_retries(mock_youtube_client, server_error, capsys) -> None:
+    execute = mock_youtube_client.playlists().insert().execute
+    execute.side_effect = server_error
+    with patch("ytrix.api.time.sleep") as sleep, pytest.raises(HttpError) as raised:
+        create_playlist(mock_youtube_client, "New")
+    assert raised.value is server_error
+    assert execute.call_count == 10 and sleep.call_count == 9
+    stderr = " ".join(capsys.readouterr().err.split())
+    assert "Retry 1 (create_playlist)" in stderr
+    assert "Retry 9 (create_playlist)" in stderr
+    assert "waiting 5.0m" in stderr
+
+
+def test_reorder_across_pages_skips_unknown_video(mock_youtube_client) -> None:
+    items = mock_youtube_client.playlistItems()
+    items.list().execute.side_effect = [
+        {
+            "items": [{"id": "a", "snippet": {"resourceId": {"videoId": "first"}}}],
+            "nextPageToken": "next",
+        },
+        {"items": [{"id": "b", "snippet": {"resourceId": {"videoId": "second"}}}]},
+    ]
+    reorder_playlist_videos(mock_youtube_client, "PL123", ["missing", "first"])
+    assert items.list.call_args.kwargs["pageToken"] == "next"
+    items.update.assert_called_once_with(
+        part="snippet",
+        body={
+            "id": "a",
+            "snippet": {
+                "playlistId": "PL123",
+                "position": 1,
+                "resourceId": {"kind": "youtube#video", "videoId": "first"},
+            },
+        },
+    )

@@ -310,3 +310,10 @@ class TestGetJournalSummary:
         assert summary["completed"] == 1
         assert summary["failed"] == 1
         assert summary["skipped"] == 1
+
+
+def test_unknown_source_leaves_saved_tasks_unchanged():
+    journal = create_journal([("PL1", "Original")])
+    before = journal.to_dict()
+    update_task(journal, "PL2", status=TaskStatus.COMPLETED, increment_retry=True)
+    assert load_journal().to_dict() == before

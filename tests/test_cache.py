@@ -239,3 +239,42 @@ class TestCacheManagement:
         assert "playlists" in stats
         assert stats["playlists"]["total"] >= 1
         assert stats["playlists"]["valid"] >= 1
+
+
+def test_empty_playlist_replaces_previous_videos():
+    cache.cache_playlist_videos("PL1", [Video("v", "Title", "Channel", 0)])
+    cache.cache_playlist_videos("PL1", [])
+    assert cache.get_cached_playlist_videos("PL1") is None
+    assert cache.clear_expired() == 0
+    assert cache.get_cache_stats()["videos"]["valid"] == 1
+
+
+def test_missing_metadata_is_a_cache_miss():
+    cache.cache_playlist_videos("PL1", [Video("v", "Title", "Channel", 0)])
+    cache.cache_channel_playlists("UC1", [Playlist("PL1", "Title")])
+    with cache.get_connection() as conn:
+        conn.execute("DELETE FROM videos")
+        conn.execute("DELETE FROM playlists")
+    assert cache.get_cached_playlist_videos("PL1") is None
+    assert cache.get_cached_channel_playlists("UC1") is None
+
+
+def test_stats_when_database_removed_after_read(isolated_home):
+    """Another process can remove the DB after SQLite closes it, before stat()."""
+    import sqlite3
+
+    path = isolated_home / ".ytrix" / "cache.db"
+    cache.cache_playlist(Playlist("PL1", "Title"))
+
+    class RemovedAfterRead(sqlite3.Connection):
+        def close(self):
+            super().close()
+            path.unlink()
+
+    with patch(
+        "ytrix.cache.sqlite3.connect",
+        side_effect=[sqlite3.connect(path), sqlite3.connect(path, factory=RemovedAfterRead)],
+    ):
+        stats = cache.get_cache_stats()
+    assert stats["playlists"] == {"total": 1, "valid": 1}
+    assert "size_bytes" not in stats and "size_mb" not in stats

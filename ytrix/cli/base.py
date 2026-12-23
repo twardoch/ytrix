@@ -71,11 +71,10 @@ class BaseCLI:
         """Return True if human-readable output should be printed."""
         return not self._json and not self._quiet
 
-    def _output(self, data: dict[str, Any]) -> dict[str, Any] | None:
-        """Output result as JSON or print nothing (human output already printed)."""
-        if self._json:
-            print(json.dumps(data, indent=2))
-        return data if self._json else None
+    def _output(self, data: dict[str, Any]) -> dict[str, Any]:
+        """Print and return a JSON command result."""
+        print(json.dumps(data, indent=2))
+        return data
 
     def _fail(self, message: str, *, prefix: str = "", hint: str = "") -> dict[str, Any] | None:
         """Report a command failure in the selected output format."""

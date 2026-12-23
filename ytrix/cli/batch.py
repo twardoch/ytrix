@@ -323,6 +323,7 @@ class BatchCLI(BaseCLI):
         source_playlists: list[Playlist],
     ) -> None:
         self._batch_client = self._get_youtube_client(config)
+        assert self._manager is not None
         source_by_id = {p.id: p for p in source_playlists}
         handler = BatchOperationHandler(max_consecutive_errors=3)
 
@@ -355,8 +356,7 @@ class BatchCLI(BaseCLI):
                     videos_added=added,
                 )
                 handler.on_success()
-                if self._manager:
-                    self._manager.on_success()
+                self._manager.on_success()
                 if not self._json:
                     url = playlist_url(target_id, www=False)
                     message = f"Updated: {url} (+{added} videos)" if updating else f"Created: {url}"
@@ -391,7 +391,8 @@ class BatchCLI(BaseCLI):
 
     def _rotate_batch_project(self, config: Config, category: api.ErrorCategory) -> bool:
         manager = self._manager
-        if manager is None or not config.is_multi_project:
+        assert manager is not None
+        if not config.is_multi_project:
             return False
         if category == api.ErrorCategory.QUOTA_EXCEEDED and manager.handle_quota_exhausted():
             reason = "quota"
@@ -422,6 +423,9 @@ class BatchCLI(BaseCLI):
             existing_ids = {v.id for v in api.get_playlist_videos(self._batch_client, target_id)}
         attempts = len(config.get_project_names()) if config.is_multi_project else 1
 
+        manager = self._manager
+        assert manager is not None
+
         def write_with_rotation(item: Video | None = None) -> str | None:
             """Retry only rate limits here. The batch handles quota exhaustion."""
             for _ in range(attempts):
@@ -434,24 +438,22 @@ class BatchCLI(BaseCLI):
                         assert target_id is not None
                         api.add_video_to_playlist_raw(self._batch_client, target_id, item.id)
                         result = target_id
-                    if self._manager:
-                        self._manager.on_success()
+                    manager.on_success()
                     return result
                 except Exception as error:
                     category = classify_error(error).category
                     if (
                         category == api.ErrorCategory.RATE_LIMITED
-                        and self._manager is not None
                         and config.is_multi_project
-                        and self._manager.handle_rate_limited()
+                        and manager.handle_rate_limited()
                     ):
-                        self._batch_client = self._manager.get_client()
+                        self._batch_client = manager.get_client()
                         if not self._json:
                             reason = (
                                 "rate limit on create_playlist" if item is None else "rate limit"
                             )
                             console.print(
-                                f"[yellow]Switched to '{self._manager.current_project.name}' "
+                                f"[yellow]Switched to '{manager.current_project.name}' "
                                 f"({reason})[/yellow]"
                             )
                         continue

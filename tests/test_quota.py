@@ -352,3 +352,15 @@ class TestCanAffordOperation:
 
         tracker.used = original_used
         tracker.limit = original_limit
+
+
+def test_reset_in_last_hour_uses_minutes_only():
+    from datetime import datetime
+    from unittest.mock import patch
+
+    from ytrix.quota import PACIFIC_TZ
+
+    with patch("ytrix.quota.datetime") as clock:
+        clock.now.return_value = datetime(2026, 12, 23, 23, 42, tzinfo=PACIFIC_TZ)
+        assert get_time_until_reset() == "18m"
+        clock.now.assert_called_once_with(PACIFIC_TZ)

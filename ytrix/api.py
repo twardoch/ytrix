@@ -227,12 +227,14 @@ def _log_retry_attempt(retry_state: RetryCallState) -> None:
 
     Used as a `before_sleep` callback for tenacity retry decorator.
     """
-    exc = retry_state.outcome.exception() if retry_state.outcome else None
-    if exc is None:
-        return
+    # retry_if_exception only schedules sleep after a failed attempt.
+    assert retry_state.outcome is not None
+    exc = retry_state.outcome.exception()
+    assert exc is not None
 
     attempt = retry_state.attempt_number
-    next_wait = retry_state.next_action.sleep if retry_state.next_action else 0
+    assert retry_state.next_action is not None
+    next_wait = retry_state.next_action.sleep
 
     # Get the function name being retried
     fn_name = getattr(retry_state.fn, "__name__", "unknown")

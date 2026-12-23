@@ -1219,3 +1219,113 @@ def test_extract_and_save_playlist_info_prefers_full_upload_date_when_available(
             "PL", tmp_path, parallel=parallel, video_delay=0
         )
     assert [video.upload_date for video in result.videos] == ["20240101", "20230101"]
+
+
+def test_ytdlp_logger_context_and_debug_filter():
+    messages = []
+    sink = info.logger.add(messages.append, format="{level} {message}")
+    try:
+        log = info.YtdlpLogger("abc", "subtitle")
+        log.debug("[debug] noisy")
+        log.debug("start")
+        log.info("extracting")
+        log.warning("slow")
+        info.YtdlpLogger().error("offline")
+    finally:
+        info.logger.remove(sink)
+    assert [str(m).strip() for m in messages] == [
+        "DEBUG [abc] (subtitle) start",
+        "DEBUG [abc] (subtitle) extracting",
+        "WARNING [abc] (subtitle) slow",
+        "ERROR offline",
+    ]
+
+
+def test_proxy_settings_at_import(monkeypatch):
+    import runpy
+
+    for name, value in dict(
+        PROXY_USER="user", PROXY_PASS="pass", DOMAIN_NAME="proxy.invalid", PROXY_PORT="80"
+    ).items():
+        monkeypatch.setenv("WEBSHARE_" + name, value)
+    settings = runpy.run_path(info.__file__)
+    assert settings["is_proxy_enabled"]()
+    assert settings["MAX_PARALLEL_WORKERS"] > 1
+    assert settings["get_ytdlp_base_opts"]()["proxy"] == "http://user:pass@proxy.invalid:80"
+
+
+def test_no_retry_budget_avoids_yt_dlp(tmp_path):
+    with patch("ytrix.info.YoutubeDL") as factory:
+        for extract in (info.extract_video_info, info.extract_playlist_info):
+            with pytest.raises(RuntimeError, match="PLvideo after 0 attempts"):
+                extract("PLvideo", max_retries=0)
+        assert (
+            info.download_subtitle(info.SubtitleInfo("fr", "manual", "srt"), "vid", max_retries=0)
+            is None
+        )
+        assert not info.download_video("vid", tmp_path / "vid", max_retries=0)
+        assert info.download_videos_batch([]) == (0, 0)
+        factory.assert_not_called()
+
+
+def test_manual_subtitles_override_automatic_only_if_available(mock_ytdlp_info):
+    mock_ytdlp_info["subtitles"]["de"] = []
+    mock_ytdlp_info["automatic_captions"]["en"] = [{"ext": "vtt"}]
+    with patch("ytrix.info.YoutubeDL") as factory:
+        factory.return_value.__enter__.return_value.extract_info.return_value = mock_ytdlp_info
+        video = info.extract_video_info("vid")
+    assert [(s.lang, s.source) for s in video.subtitles] == [("en", "manual"), ("de", "automatic")]
+
+
+@pytest.mark.parametrize("convert", [info.srt_to_transcript, info.vtt_to_transcript])
+def test_transcripts_ignore_empty_and_markup_only_lines(convert):
+    assert convert("00:00:00.000 --> 00:00:01.000\n\n<b>\nHello\n</b>\n\n\n") == "Hello"
+
+
+@pytest.mark.parametrize("parallel,count", [(False, 7), (True, 3)])
+def test_extract_playlist_keeps_failed_video_positions(tmp_path, monkeypatch, parallel, count):
+    def extract(url, download):
+        if "list=" in url:
+            return {
+                "title": "Samples",
+                "entries": [{"id": str(i), "title": str(i)} for i in range(count)],
+            }
+        if url.endswith("=0"):
+            raise RuntimeError("429")
+        if url.endswith(f"={count - 1}"):
+            return {"duration": 77}
+        raise RuntimeError("unavailable")
+
+    progress = []
+    monkeypatch.setattr(info, "MAX_PARALLEL_WORKERS", 2)
+    with patch("ytrix.info.YoutubeDL") as factory, patch("ytrix.info.time.sleep"):
+        client = factory.return_value.__enter__.return_value
+        client.extract_info.side_effect = extract
+        playlist = info.extract_and_save_playlist_info(
+            "PLtest",
+            tmp_path,
+            parallel=parallel,
+            progress_callback=lambda i, total, title: progress.append((total, title)),
+        )
+    assert sorted(progress) == [(count, str(i)) for i in range(count)]
+    assert [v.duration for v in playlist.videos] == [0] * (count - 1) + [77]
+    assert sum(c.args[0].endswith("=0") for c in client.extract_info.call_args_list) == 5
+
+
+def test_video_proxy_and_retry_exhaustion(tmp_path, monkeypatch):
+    from unittest.mock import call
+
+    monkeypatch.setattr(info, "_proxy_url", "http://proxy.invalid")
+    with patch("ytrix.info.YoutubeDL") as factory, patch("ytrix.info.time.sleep") as sleep:
+        download = factory.return_value.__enter__.return_value.download
+        download.side_effect = TimeoutError("timeout")
+        assert not info.download_video("vid", tmp_path / "movie", lang="de", use_proxy=True)
+        assert download.call_count == 3
+        assert sleep.call_args_list == [call(2), call(4)]
+        opts = factory.call_args.args[0]
+        assert opts["proxy"] == "http://proxy.invalid"
+        assert opts["socket_timeout"] == info.PROXY_SOCKET_TIMEOUT
+        assert "language^=de" in opts["format"]
+        download.side_effect = None
+        assert info.download_video("vid", tmp_path / "movie")
+        assert "proxy" not in factory.call_args.args[0]

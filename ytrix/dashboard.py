@@ -43,9 +43,6 @@ def create_quota_dashboard(
     Returns:
         Rich Panel with formatted dashboard
     """
-    if operations is None:
-        operations = {}
-
     # Calculate percentage and color
     percentage = (used / limit) * 100 if limit > 0 else 0
     if percentage < 80:

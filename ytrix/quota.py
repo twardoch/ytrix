@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import TypedDict
 from zoneinfo import ZoneInfo
 
@@ -137,11 +137,7 @@ def get_time_until_reset() -> str:
     """
     now = datetime.now(PACIFIC_TZ)
     midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    # If past midnight, calculate to next midnight
-    if now >= midnight:
-        from datetime import timedelta
-
-        midnight = midnight + timedelta(days=1)
+    midnight += timedelta(days=1)
 
     delta = midnight - now
     total_seconds = int(delta.total_seconds())

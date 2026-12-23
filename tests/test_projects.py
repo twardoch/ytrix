@@ -878,26 +878,58 @@ class TestRateLimitHandling:
             manager.on_success()
             assert manager.current_state.rate_limit_hits == 0
 
-    def test_cooldown_expires_after_timeout(
-        self, multi_project_config: Config, tmp_path: Path
-    ) -> None:
+    def test_cooldown_expires_after_timeout(self, multi_project_config: Config) -> None:
         """Rate limit cooldown expires after timeout."""
         import time
 
-        with (
-            patch("ytrix.projects.get_config_dir", return_value=tmp_path),
-            patch("ytrix.projects.RATE_LIMIT_COOLDOWN_SECONDS", 0.1),  # 100ms for test
-        ):
-            manager = ProjectManager(multi_project_config)
+        state = ProjectManager(multi_project_config).current_state
+        state.rate_limit_cooldown_until = time.monotonic() + 60
+        assert state.is_in_cooldown()
+        assert not state.is_available()
 
-            # Trigger cooldown
-            state = manager.current_state
-            state.rate_limit_cooldown_until = time.monotonic() + 0.1
+        state.rate_limit_cooldown_until = time.monotonic() - 1
+        assert not state.is_in_cooldown()
+        assert state.is_available()
 
-            assert state.is_in_cooldown()
-            assert not state.is_available()
 
-            # Wait for cooldown to expire
-            time.sleep(0.15)
-            assert not state.is_in_cooldown()
-            assert state.is_available()
+def test_explicit_quota_exhaustion_excludes_unused_quota():
+    config = Config(
+        channel_id="UC123",
+        projects=[
+            ProjectConfig(name=name, client_id=name, client_secret="secret")
+            for name in ("first", "next")
+        ],
+    )
+    manager = ProjectManager(config)
+    manager.record_quota(125)
+    assert manager.handle_quota_exhausted("first")
+    assert manager.current_project.name == "next"
+    summary = manager.total_available_quota("default")
+    assert summary["total_used"] == 125
+    assert summary["total_remaining"] == 10000
+    assert manager.total_available_quota() == summary
+
+
+def test_unknown_rate_limit_leaves_current_project_available():
+    config = Config(channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="secret"))
+    manager = ProjectManager(config)
+    assert not manager.handle_rate_limited("unknown")
+    manager.on_success()
+    assert manager.current_state.is_available()
+    assert manager.current_state.rate_limit_hits == 0
+
+
+def test_context_by_environment_excludes_exhausted():
+    config = Config(
+        channel_id="UC123",
+        projects=[
+            ProjectConfig(name=env, client_id=env, client_secret="secret", environment=env)
+            for env in ("prod", "dev")
+        ],
+    )
+    manager = ProjectManager(config)
+    assert manager.select_context(environment="dev").name == "dev"
+    manager.mark_exhausted()
+    with pytest.raises(ValueError, match="matching environment='dev'"):
+        manager.select_context(environment="dev")
+    assert manager.select_context().name == "prod"

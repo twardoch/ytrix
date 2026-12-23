@@ -119,6 +119,7 @@ branch = true
 omit = ["ytrix/__version__.py"]
 
 [tool.coverage.report]
+fail_under = 99
 show_missing = true
 skip_covered = true
 exclude_also = ["if __name__ == .__main__.:"]

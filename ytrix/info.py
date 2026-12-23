@@ -1026,7 +1026,6 @@ def extract_and_save_playlist_info(
         )
 
         # Filter subtitles by language preference
-        seen_langs: set[str] = set()
         selected_subs = []
         if langs:
             # Use explicit language list (takes precedence)
@@ -1036,15 +1035,12 @@ def extract_and_save_playlist_info(
             else:
                 allowed_langs = {str(lang).strip().lower() for lang in langs}
             for sub in subs:
-                if sub.lang.lower() in allowed_langs and sub.lang not in seen_langs:
+                if sub.lang.lower() in allowed_langs:
                     selected_subs.append(sub)
-                    seen_langs.add(sub.lang)
         else:
             # Fall back to max_languages limit
             for sub in subs:
-                if sub.lang not in seen_langs:
-                    selected_subs.append(sub)
-                    seen_langs.add(sub.lang)
+                selected_subs.append(sub)
                 if len(selected_subs) >= max_languages:
                     break
 
