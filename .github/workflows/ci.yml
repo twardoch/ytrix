@@ -7,33 +7,36 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.12", "3.13", "3.14"]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0 # needed for hatch-vcs
-      - name: Install uv
-        uses: astral-sh/setup-uv@v5
-      - name: Set up Python ${{ matrix.python-version }}
-        run: uv python install ${{ matrix.python-version }}
+      - name: Install uv with Python ${{ matrix.python-version }}
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
       - name: Install dependencies
-        run: uv sync --extra dev
+        run: uv sync --locked
       - name: Lint with ruff
         run: uv run ruff check .
       - name: Format check with ruff
         run: uv run ruff format --check .
       - name: Type check with mypy
-        run: uv run mypy ytrix/
+        run: uv run mypy ytrix
       - name: Run tests
-        run: uv run pytest tests/ -q -m 'not integration'
+        run: uv run pytest --cov --cov-report=term-missing
+      - name: Functional smoke test
+        run: ./examples/functional_smoke.sh
   docs:
     runs-on: ubuntu-latest
     if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master'
     needs: test
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - name: Setup Pages
         uses: actions/configure-pages@v5
       - name: Build Jekyll site

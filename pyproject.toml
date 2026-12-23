@@ -4,6 +4,7 @@ dynamic = ["version"]
 description = "YouTube playlist management CLI"
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Adam Twardoch", email = "adam+github@twardoch.com" }]
 requires-python = ">=3.12"
 keywords = ["youtube", "playlist", "cli", "youtube-api", "yt-dlp"]
@@ -11,11 +12,11 @@ classifiers = [
   "Development Status :: 4 - Beta",
   "Environment :: Console",
   "Intended Audience :: Developers",
-  "License :: OSI Approved :: MIT License",
   "Operating System :: OS Independent",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
   "Topic :: Multimedia :: Video",
   "Typing :: Typed",
 ]
@@ -23,23 +24,16 @@ dependencies = [
   "fire>=0.5.0",
   "rich>=13.0.0",
   "google-api-python-client>=2.100.0",
+  "google-auth>=2.23.0",
+  "google-auth-httplib2>=0.1.1",
   "google-auth-oauthlib>=1.1.0",
+  "httplib2>=0.22.0",
   "yt-dlp>=2024.1.0",
   "pyyaml>=6.0",
   "pydantic>=2.0.0",
   "loguru>=0.7.0",
   "tenacity>=8.2.0",
   "python-dotenv>=1.0.0",
-]
-
-[project.optional-dependencies]
-dev = [
-  "pytest>=7.0.0",
-  "pytest-cov>=4.0.0",
-  "pytest-mock>=3.10.0",
-  "pytest-randomly>=3.15.0",
-  "ruff>=0.1.0",
-  "mypy>=1.0.0",
 ]
 
 [project.scripts]
@@ -50,6 +44,18 @@ Homepage = "https://github.com/twardoch/ytrix"
 Repository = "https://github.com/twardoch/ytrix"
 Issues = "https://github.com/twardoch/ytrix/issues"
 
+[dependency-groups]
+dev = [
+  "mypy>=1.19.0",
+  "pytest>=9.0.0",
+  "pytest-cov>=7.0.0",
+  "pytest-randomly>=4.0.0",
+  "ruff>=0.14.0",
+  "types-httplib2>=0.22.0",
+  "types-pyyaml>=6.0.0",
+  "types-yt-dlp>=2025.1.1",
+]
+
 [build-system]
 requires = ["hatchling", "hatch-vcs"]
 build-backend = "hatchling.build"
@@ -58,30 +64,60 @@ build-backend = "hatchling.build"
 source = "vcs"
 
 [tool.hatch.build.hooks.vcs]
-version-file = "ytrix/_version.py"
+version-file = "ytrix/__version__.py"
 
 [tool.hatch.build.targets.wheel]
 packages = ["ytrix"]
 
 [tool.hatch.build.targets.sdist]
-include = ["ytrix"]
+include = ["ytrix", "tests"]
 
 [tool.ruff]
 target-version = "py312"
 line-length = 100
 
 [tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B", "SIM"]
-ignore = ["SIM113"]                        # as_completed doesn't work with enumerate
+select = ["E", "F", "I", "UP", "B", "SIM", "ANN", "D"]
+ignore = [
+  "SIM113", # as_completed doesn't work with enumerate
+  "ANN401", # Google API resources are untyped, so Any is honest
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["ANN", "D"]
 
 [tool.mypy]
 python_version = "3.12"
 strict = true
-warn_return_any = true
+
+# These Google packages ship neither type stubs nor a py.typed marker
+[[tool.mypy.overrides]]
+module = [
+  "google.auth.*",
+  "google.oauth2.*",
+  "google_auth_httplib2",
+  "google_auth_oauthlib.*",
+  "googleapiclient.*",
+]
+ignore_missing_imports = true
+follow_imports = "skip"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-xvs -m 'not integration'"
+addopts = "-ra -m 'not integration'"
 markers = [
   "integration: tests that call real external services (deselect with '-m \"not integration\"')",
 ]
+
+[tool.coverage.run]
+source = ["ytrix"]
+branch = true
+omit = ["ytrix/__version__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+exclude_also = ["if __name__ == .__main__.:"]

@@ -1,23 +1,18 @@
 #!/usr/bin/env bash
-# publish.sh — Build, install, bump version, and publish ytrix to PyPI
+# publish.sh: check, tag the next version, build that exact tag, release and upload it.
+# gitnextver commits all pending changes, then tags and pushes the current branch.
+# Needs: gh logged in, UV_PUBLISH_TOKEN set.
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
+./test.sh
+uvx gitnextver@latest .
 
-echo "==> Running build..."
-bash "$SCRIPT_DIR/build.sh"
+tag="$(git describe --tags --exact-match)"
+rm -rf dist
+uv build
+# Anything but a plain X.Y.Z means the build did not come from the clean tag
+[[ -f "dist/ytrix-${tag#v}.tar.gz" ]] || { echo "Build does not match ${tag}" >&2; exit 1; }
 
-echo "==> Running install..."
-bash "$SCRIPT_DIR/install.sh"
-
-echo "==> Bumping version via gitnextver..."
-uvx gitnextver@latest
-
-echo "==> Building sdist + wheel..."
-uvx hatch build
-
-echo "==> Publishing to PyPI..."
+gh release create "${tag}" dist/* --verify-tag --generate-notes
 uv publish
-
-echo "==> Done. Published $(uvx hatch version)"

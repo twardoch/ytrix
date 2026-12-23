@@ -26,7 +26,7 @@ import pytest  # noqa: E402
 from google_auth_oauthlib.flow import InstalledAppFlow  # noqa: E402
 from googleapiclient.errors import HttpError  # noqa: E402
 
-from ytrix import api, extractor, gcptrix, info, projects, quota  # noqa: E402
+from ytrix import api, extractor, info, projects, quota  # noqa: E402
 
 # --- Isolation (autouse) ---
 
@@ -51,7 +51,6 @@ def reset_module_state(monkeypatch: Any) -> None:
     monkeypatch.setattr(extractor, "_ytdlp_throttler", ytdlp_throttler)
     monkeypatch.setattr(info, "_subtitle_throttler", info.Throttler(delay_ms=0))
     monkeypatch.setattr(info, "_rate_limit_config", info.YtdlpRateLimitConfig())
-    monkeypatch.setattr(gcptrix, "_verbose", False)
 
 
 @pytest.fixture(autouse=True)

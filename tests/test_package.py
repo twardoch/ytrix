@@ -23,7 +23,7 @@ def test_version_fallback_on_import_error() -> None:
 
     try:
         # Mock _version import to raise ImportError
-        with patch.dict(sys.modules, {"ytrix._version": None}):
+        with patch.dict(sys.modules, {"ytrix.__version__": None}):
             # Force reimport by reloading
             import importlib
 

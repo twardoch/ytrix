@@ -7,13 +7,17 @@ wheels/
 *.egg-info
 
 # Generated version file (hatch-vcs)
-ytrix/_version.py
+ytrix/__version__.py
 
 # Virtual environments
 .venv
 
-# Test coverage
+# Test and linter caches
 .coverage
+.coverage.*
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
 htmlcov/
 
 # macOS
@@ -25,7 +29,7 @@ htmlcov/
 
 # Vendored dependencies (install via pip)
 external/
-example/ 
+example/
 
 # Development files (not for distribution)
 CLAUDE.md
@@ -38,3 +42,9 @@ LLXPRT.md
 QWEN.md
 .cursorrules
 llms.txt
+
+# Agent and editor state
+.claude/
+.omc/
+.swarm/
+.vscode/

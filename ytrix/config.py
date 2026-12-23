@@ -28,14 +28,14 @@ from pathlib import Path
 from pydantic import BaseModel, field_validator
 
 
-class OAuthConfig(BaseModel):  # type: ignore[misc]
+class OAuthConfig(BaseModel):
     """OAuth credentials (legacy single-project config)."""
 
     client_id: str
     client_secret: str
 
 
-class ProjectConfig(BaseModel):  # type: ignore[misc]
+class ProjectConfig(BaseModel):
     """Configuration for a single GCP project.
 
     Attributes:
@@ -56,7 +56,7 @@ class ProjectConfig(BaseModel):  # type: ignore[misc]
     environment: str = "prod"
     priority: int = 0
 
-    @field_validator("name")  # type: ignore[untyped-decorator]
+    @field_validator("name")
     @classmethod
     def validate_name(cls, v: str) -> str:
         """Ensure project name is filesystem-safe."""
@@ -65,7 +65,7 @@ class ProjectConfig(BaseModel):  # type: ignore[misc]
             raise ValueError(msg)
         return v
 
-    @field_validator("environment")  # type: ignore[untyped-decorator]
+    @field_validator("environment")
     @classmethod
     def validate_environment(cls, v: str) -> str:
         """Validate environment is one of dev/staging/prod."""
@@ -75,7 +75,7 @@ class ProjectConfig(BaseModel):  # type: ignore[misc]
             raise ValueError(msg)
         return v
 
-    @field_validator("priority")  # type: ignore[untyped-decorator]
+    @field_validator("priority")
     @classmethod
     def validate_priority(cls, v: int) -> int:
         """Ensure priority is non-negative."""
@@ -85,7 +85,7 @@ class ProjectConfig(BaseModel):  # type: ignore[misc]
         return v
 
 
-class Config(BaseModel):  # type: ignore[misc]
+class Config(BaseModel):
     """ytrix configuration.
 
     Supports both legacy single-project and multi-project modes.

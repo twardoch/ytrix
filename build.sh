@@ -1,20 +1,8 @@
 #!/usr/bin/env bash
-# build.sh — Lint, format, and build ytrix
+# build.sh: check, then build the sdist and wheel into a clean dist/
 set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$SCRIPT_DIR"
-
-echo "==> Cleaning previous builds..."
-uvx hatch clean
-
-echo "==> Formatting and linting..."
-fd -e py -x uvx autoflake -i {}
-fd -e py -x uvx pyupgrade --py312-plus {}
-fd -e py -x uvx ruff check --output-format=github --fix --unsafe-fixes {}
-fd -e py -x uvx ruff format --respect-gitignore --target-version py312 {}
-
-echo "==> Building sdist + wheel..."
-uvx hatch build
-
-echo "==> Build complete."
+./test.sh
+rm -rf dist
+uv build
