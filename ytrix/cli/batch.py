@@ -1,6 +1,7 @@
 """YouTube batch commands."""
 # this_file: ytrix/cli/batch.py
 
+from collections import deque
 from pathlib import Path
 from typing import Any
 
@@ -325,7 +326,12 @@ class BatchCLI(BaseCLI):
         source_by_id = {p.id: p for p in source_playlists}
         handler = BatchOperationHandler(max_consecutive_errors=3)
 
-        for task in pending_tasks:
+        # An interrupted task goes back to the front after a project switch. The number of
+        # switches per task is capped, because a rate-limited project recovers after a minute.
+        queue = deque(pending_tasks)
+        switches_left = dict.fromkeys(source_by_id, len(config.get_project_names()))
+        while queue:
+            task = queue.popleft()
             source_playlist = source_by_id.get(task.source_playlist_id)
             if not source_playlist:
                 continue
@@ -334,8 +340,12 @@ class BatchCLI(BaseCLI):
 
             try:
                 updating = task.match_type == "partial" and bool(task.match_playlist_id)
+                # A target recorded earlier means a previous attempt created it but was interrupted
                 target_id, added = self._copy_batch_playlist(
-                    config, source_playlist, task.match_playlist_id if updating else None
+                    config,
+                    journal,
+                    source_playlist,
+                    task.match_playlist_id if updating else task.target_playlist_id,
                 )
                 update_task(
                     journal,
@@ -356,9 +366,12 @@ class BatchCLI(BaseCLI):
                 api_error = handler.last_error
                 assert api_error is not None
                 if self._rotate_batch_project(config, api_error.category):
-                    # Leave this task for --resume and move to the next one.
                     update_task(journal, task.source_playlist_id, status=TaskStatus.PENDING)
                     handler.consecutive_errors = 0
+                    # Safe to repeat: the target is in the journal, so only missing videos are added
+                    if switches_left[task.source_playlist_id] > 0:
+                        switches_left[task.source_playlist_id] -= 1
+                        queue.appendleft(task)
                     continue
 
                 update_task(
@@ -396,16 +409,17 @@ class BatchCLI(BaseCLI):
         return True
 
     def _copy_batch_playlist(
-        self, config: Config, source: Playlist, target_id: str | None
+        self, config: Config, journal: Journal, source: Playlist, target_id: str | None
     ) -> tuple[str, int]:
         updating = target_id is not None
         if not self._json:
             action = "Updating" if updating else "Creating"
             console.print(f"[blue]{action}: {source.title}[/blue]")
 
-        existing_ids = (
-            extractor.get_playlist_video_ids(target_id) if target_id is not None else set()
-        )
+        # Ask the API, not yt-dlp: a cached or lagging list would add videos twice
+        existing_ids: set[str] = set()
+        if target_id is not None:
+            existing_ids = {v.id for v in api.get_playlist_videos(self._batch_client, target_id)}
         attempts = len(config.get_project_names()) if config.is_multi_project else 1
 
         def write_with_rotation(item: Video | None = None) -> str | None:
@@ -451,6 +465,8 @@ class BatchCLI(BaseCLI):
             target_id = write_with_rotation()
             if target_id is None:
                 raise RuntimeError("Failed to create playlist after project rotation")
+            # Record it before adding videos, so an interrupted copy is continued, not duplicated
+            update_task(journal, source.id, target_playlist_id=target_id)
 
         added = 0
         with Progress(console=console, disable=updating or not self._should_print) as progress:

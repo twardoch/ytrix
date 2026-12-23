@@ -7,7 +7,7 @@ from typing import Any
 
 from rich.console import Console
 
-from ytrix import __version__, api
+from ytrix import __version__, api, quota
 from ytrix.config import Config, get_config_dir
 from ytrix.logging import configure_logging, logger
 from ytrix.projects import ProjectManager, get_project_manager
@@ -135,6 +135,7 @@ class BaseCLI:
         """
         manager = get_project_manager(config)
         self._manager = manager  # Store for quota rotation in batch operations
+        quota.get_tracker().on_record = manager.record_quota
 
         if self._project:
             manager.select_project(self._project)

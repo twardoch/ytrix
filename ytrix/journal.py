@@ -206,12 +206,16 @@ def update_task(
 
 
 def get_pending_tasks(journal: Journal) -> list[Task]:
-    """Get tasks that need processing (pending or failed with retries left)."""
+    """Get tasks that need processing.
+
+    These are pending tasks, failed ones with retries left, and in-progress ones,
+    which only exist when a previous run was killed half-way.
+    """
     max_retries = 3
     return [
         t
         for t in journal.tasks
-        if t.status == TaskStatus.PENDING
+        if t.status in (TaskStatus.PENDING, TaskStatus.IN_PROGRESS)
         or (t.status == TaskStatus.FAILED and t.retry_count < max_retries)
     ]
 

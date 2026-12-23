@@ -559,6 +559,7 @@ def list_my_playlists(client: Resource, channel_id: str) -> list[Playlist]:
             )
             .execute()
         )
+        record_quota("playlists.list")
 
         for item in response["items"]:
             playlists.append(
@@ -605,6 +606,7 @@ def get_playlist_items(client: Resource, playlist_id: str) -> list[PlaylistItem]
             )
             .execute()
         )
+        record_quota("playlistItems.list")
 
         for item in response["items"]:
             snippet = item["snippet"]
@@ -644,6 +646,7 @@ def get_playlist_with_videos(client: Resource, playlist_id: str) -> Playlist:
     """Get playlist with all its videos."""
     # Get playlist metadata
     response = client.playlists().list(part="snippet,status", id=playlist_id).execute()
+    record_quota("playlists.list")
     if not response["items"]:
         raise ValueError(f"Playlist not found: {playlist_id}")
 

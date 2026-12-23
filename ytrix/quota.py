@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
@@ -53,6 +54,8 @@ class QuotaTracker:
     limit: int = DAILY_QUOTA_LIMIT
     warn_threshold: float = 0.8  # Warn at 80%
     operations: dict[str, int] = field(default_factory=dict)
+    # Lets the active ProjectManager persist usage without api.py knowing about projects
+    on_record: Callable[[int], None] | None = field(default=None, repr=False)
 
     def record(self, operation: str, units: int | None = None) -> None:
         """Record an API operation and its quota cost.
@@ -65,6 +68,8 @@ class QuotaTracker:
             units = QUOTA_COSTS.get(operation, 50)
         self.used += units
         self.operations[operation] = self.operations.get(operation, 0) + 1
+        if self.on_record is not None:
+            self.on_record(units)
         logger.debug("Quota: +{} units for {} (total: {})", units, operation, self.used)
 
     @property

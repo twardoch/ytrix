@@ -275,6 +275,11 @@ class ProjectManager:
         """Get quota state for a specific project."""
         return self._states.get(project_name, ProjectState(name=project_name))
 
+    def record_quota(self, units: int) -> None:
+        """Add API usage to the current project and persist it."""
+        self.current_state.quota_used += units
+        self._save_state()
+
     def mark_exhausted(self, error_msg: str | None = None) -> None:
         """Mark current project as quota-exhausted."""
         state = self.current_state

@@ -34,7 +34,7 @@ BOOLEAN_FLAGS = ("--verbose", "--json-output", "--json_output", "--quiet")
 
 
 def _is_command(arg: str) -> bool:
-    return not arg.startswith("-") and callable(getattr(YtrixCLI, arg.replace("-", "_"), None))
+    return arg[:1].isalpha() and callable(getattr(YtrixCLI, arg.replace("-", "_"), None))
 
 
 def _bind_boolean_flags(args: list[str]) -> list[str]:
@@ -44,7 +44,7 @@ def _bind_boolean_flags(args: list[str]) -> list[str]:
     """
     return [
         f"{arg}=True" if arg in BOOLEAN_FLAGS and _is_command(following) else arg
-        for arg, following in zip(args, [*args[1:], "-"], strict=True)
+        for arg, following in zip(args, [*args[1:], ""], strict=False)
     ]
 
 

@@ -2,19 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
-## [Unreleased]
-
-### Changed
-
-- Split the CLI into command groups while keeping the Fire entry point and command signatures.
-- Share OAuth token loading and renewal across projects. Create token files with mode `0600`.
-- Remove unused batch metadata, quota, cache, dashboard, throttling and YAML diff helpers.
+## [1.0.8] - 2026-12-23
 
 ### Fixed
 
-- Emit one JSON document for CLI results, keep GCP clone output and project prompts off JSON stdout, and mask secrets in JSON configuration output.
-- Correct the GCP clone description and the authentication command in API error guidance.
-- Count playlist position updates against quota, recognise downloaded titles containing dots, and retain upload dates during metadata extraction.
+- Global flags before a command work: `ytrix --json-output ls` used to print help, because Fire read `ls` as the value of the flag. The same applied to `--verbose` and `--quiet`.
+- `--json-output` prints exactly one JSON document to stdout. Results were printed twice, and `gcp_clone` and `projects_add` mixed in human-readable text.
+- `plists2mlists` no longer creates a second playlist when an interrupted copy is resumed. The new playlist is journalled before videos are added, and only missing videos are added afterwards.
+- `plists2mlists` finishes the interrupted playlist right after switching projects, instead of leaving it for `--resume`.
+- `plists2mlists --resume` picks up a playlist that was being copied when the process was killed.
+- `projects` and `quota_status --all-projects` show real usage. API calls were never counted per project; list calls and position updates were not counted at all.
+- `ytrix --json-output config` masks client secrets.
+- `projects_add` rejects invalid names and escapes quotes, so it can no longer make `config.toml` unreadable.
+- `plist2mlist --dry-run` works without a config file.
+- `plist2info --video` recognises already downloaded videos whose titles contain dots.
+- Transcripts and `playlist.yaml` include the upload date.
+- The permission error names the real command, `ytrix projects_auth`.
+
+### Changed
+
+- The CLI is split into command groups in `ytrix/cli/`; `ytrix.__main__` only assembles them. Commands and options are unchanged.
+- OAuth loading is shared in `ytrix/auth.py`, and token files are created with mode `0600`.
+- hatch-vcs writes the version to the gitignored `ytrix/__version__.py` (was `_version.py`).
+- Development dependencies are a dependency group: use `uv sync` instead of `pip install -e ".[dev]"`.
+- Tests run in isolation from the real `~/.ytrix`, OAuth and the network. CI covers Python 3.12 to 3.14 and enforces coverage.
+- Strict mypy passes; docstrings and annotations are linted.
+
+### Removed
+
+- The standalone command line in `ytrix/gcptrix.py`, which duplicated `gcp_init`, `gcp_clone` and `gcp_inventory`. It was the only code that copied IAM policies; `gcp_clone` never did, and its help no longer says so.
+- Unused helpers for batch metadata, quota, cache, dashboard, throttling and YAML diffs.
+- `install.sh`, `TASKS.md` (a copy of `PLAN.md`), and agent and editor state.
+
+## [1.0.1] to [1.0.7]
 
 ### Added
 
