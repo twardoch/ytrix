@@ -42,7 +42,7 @@ client_secret = "your-client-secret"
 
 Find your channel ID at [youtube.com/account_advanced](https://www.youtube.com/account_advanced).
 
-On first run, `ytrix` opens a browser for OAuth authorisation. The token is cached in `~/.ytrix/token.json`.
+On first use, `ytrix` opens a browser for OAuth authorisation and prints the prompt to stderr. It caches the `[oauth]` token in `~/.ytrix/token.json` and each named project's token in `~/.ytrix/tokens/{name}.json`.
 
 ## Verifying the Setup
 

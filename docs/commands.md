@@ -18,6 +18,8 @@ These flags apply to every command:
 | `--quota-group GROUP` | Restrict project selection to a quota group   |
 | `--quiet`             | Suppress non-essential output                 |
 
+Use `--no-dedup`, `--nodedup` or `--dedup=False` to turn off a boolean option. Unknown flags stop the command before it runs.
+
 ## Utility Commands
 
 ```bash
@@ -38,6 +40,12 @@ ytrix gcp_inventory ID     # Show what a GCP project contains
 ytrix gcp_guide ID         # OAuth setup steps for a project
 ```
 
+`config` shows the active token path and hides credentials in the parsed settings. In JSON mode, `config_content` is a string containing the redacted settings as JSON. Invalid TOML produces an error without file contents.
+
+`--json-output quota_status --all-projects` includes persisted daily usage in `projects[].quota_used`. The top-level `used` counts only the current session.
+
+`gcp_init` and `gcp_clone` return a `failed` list in JSON. If any requested step fails, `success` is false. After project creation, check `project_created`, `billing_linked` and `youtube_enabled` for initialization or `labels_copied`, `enabled_services` and `created_service_accounts` for a clone. A partial failure leaves successful changes in place.
+
 ## List Playlists
 
 ```bash
@@ -47,6 +55,7 @@ ytrix ls --user @handle             # Another channel's playlists
 ytrix ls --user UCxxxxxx            # By channel ID
 ytrix ls --user @handle --urls      # URLs only (pipe to file)
 ytrix --json-output ls              # JSON format
+ytrix --json-output ls --urls       # {"count": 1, "playlists": [{"url": "..."}]}
 ```
 
 ## Copy Commands
@@ -60,7 +69,7 @@ ytrix plist2mlist PLxxxxxx --no-dedup        # Skip duplicate check
 ytrix plist2mlist PLxxxxxx --privacy unlisted
 ```
 
-Deduplication: exact match → skip; >75% match → update; otherwise → create new.
+Single and batch copies compare distinct source video IDs. Order and repeated IDs do not affect the match. A target with every source ID counts as exact, even with extra videos, so ytrix skips it. If the best match contains at least 75% of the IDs but lacks some, ytrix adds the missing ones. Below 75%, ytrix creates a playlist.
 
 ### Merge multiple playlists into one
 

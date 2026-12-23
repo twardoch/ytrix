@@ -6,11 +6,11 @@ from unittest.mock import patch
 
 
 def test_version_exported() -> None:
-    """Package exports __version__."""
+    """The build generated a version instead of using the source fallback."""
     from ytrix import __version__
 
-    assert __version__
     assert isinstance(__version__, str)
+    assert __version__ and __version__ != "0.0.0.dev0"
 
 
 def test_version_fallback_on_import_error() -> None:

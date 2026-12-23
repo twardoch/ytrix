@@ -630,12 +630,62 @@ class TestGetCredentials:
             request.return_value.return_value = MagicMock(
                 status=200, data=b'{"access_token":"new","expires_in":3600}'
             )
+            inode = token_path.stat().st_ino
             assert get_credentials(config).token == "new"
+            assert token_path.stat().st_ino != inode
             assert get_credentials(config).token == "new"
             request.return_value.assert_called_once()
 
         assert token_path.stat().st_mode & 0o777 == 0o600
         assert json.loads(token_path.read_text())["token"] == "new"
+
+    @pytest.mark.parametrize("year", [2000, 2099])
+    def test_changed_client_requires_new_authorization(self, year: int) -> None:
+        from ytrix.config import get_token_path
+
+        config = Config(
+            channel_id="UC123", oauth=OAuthConfig(client_id="new", client_secret="secret")
+        )
+        token = get_token_path()
+        token.write_text(
+            json.dumps(
+                {
+                    "token": "old-token",
+                    "refresh_token": "rt",
+                    "client_id": "old",
+                    "client_secret": "s",
+                    "expiry": f"{year}-01-01T00:00:00Z",
+                }
+            )
+        )
+        with (
+            patch("google.oauth2.credentials.Credentials.refresh") as refresh,
+            patch("ytrix.auth.InstalledAppFlow.run_local_server") as authorize,
+        ):
+            authorize.return_value.to_json.return_value = '{"token": "new-token"}'
+            assert get_credentials(config) is authorize.return_value
+        refresh.assert_not_called()
+        assert json.loads(token.read_text())["token"] == "new-token"
+
+    def test_reused_token_is_private(self) -> None:
+        from ytrix.config import get_token_path
+
+        config = Config(channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="s"))
+        token = get_token_path()
+        token.write_text(
+            json.dumps(
+                {
+                    "token": "valid",
+                    "refresh_token": "rt",
+                    "client_id": "id",
+                    "client_secret": "s",
+                    "expiry": "2099-01-01T00:00:00Z",
+                }
+            )
+        )
+        token.chmod(0o644)
+        assert get_credentials(config).token == "valid"
+        assert token.stat().st_mode & 0o777 == 0o600
 
     def test_new_token_is_private_before_writing(self, tmp_path: Path) -> None:
         """A new token must never be readable by other users."""
@@ -645,17 +695,24 @@ class TestGetCredentials:
             channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="secret")
         )
         token = tmp_path / "token.json"
+        replace = os.replace
+
+        def check_private(source: str, dest: Path) -> None:
+            assert Path(source).parent == dest.parent
+            assert Path(source).stat().st_mode & 0o777 == 0o600
+            assert not dest.exists()
+            replace(source, dest)
 
         with (
             patch("ytrix.api.get_token_path", return_value=token),
             patch("ytrix.auth.InstalledAppFlow.from_client_config") as flow,
-            patch("ytrix.auth.os.open", wraps=os.open) as create,
+            patch("ytrix.config.os.replace", side_effect=check_private) as save,
         ):
             flow.return_value.run_local_server.return_value.to_json.return_value = (
                 '{"token": "new"}'
             )
             get_credentials(config)
-        create.assert_called_once_with(token, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        save.assert_called_once()
         assert token.stat().st_mode & 0o777 == 0o600
         assert json.loads(token.read_text()) == {"token": "new"}
 
@@ -677,6 +734,18 @@ class TestGetCredentials:
 class TestGetYoutubeClient:
     """Tests for get_youtube_client function."""
 
+    def test_legacy_client_uses_configured_proxy(self, monkeypatch) -> None:
+        monkeypatch.setenv("WEBSHARE_PROXY_USER", "testuser")
+        monkeypatch.setenv("WEBSHARE_PROXY_PASS", "testpass")
+        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
+        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
+        monkeypatch.setenv("no_proxy", "")
+        config = Config(channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="s"))
+        with patch("ytrix.api.get_credentials"), patch("googleapiclient.discovery.build") as build:
+            get_youtube_client(config)
+        proxy = build.call_args.kwargs["http"].http.proxy_info
+        assert proxy.isgood() and proxy.proxy_host == "proxy.example.com"
+
     def test_builds_client_with_credentials(self, tmp_path: Path) -> None:
         """Builds YouTube client with credentials."""
         from ytrix.config import Config, OAuthConfig
@@ -690,10 +759,13 @@ class TestGetYoutubeClient:
 
         with (
             patch("ytrix.api.get_credentials", return_value=mock_creds),
-            patch("ytrix.api.build", return_value=mock_client) as mock_build,
+            patch("googleapiclient.discovery.build", return_value=mock_client) as mock_build,
         ):
             result = get_youtube_client(config)
-            mock_build.assert_called_once_with("youtube", "v3", credentials=mock_creds)
+            mock_build.assert_called_once_with(
+                "youtube", "v3", http=mock_build.call_args.kwargs["http"]
+            )
+            assert mock_build.call_args.kwargs["http"].credentials is mock_creds
             assert result is mock_client
 
 

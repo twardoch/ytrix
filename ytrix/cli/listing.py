@@ -20,7 +20,7 @@ class ListingCLI(BaseCLI):
         Args:
             count: Show video count for each playlist (slower, requires extra API calls)
             user: Channel URL, @handle, or channel ID to list playlists from (uses yt-dlp)
-            urls: Output only playlist URLs, one per line (for piping to plists2mlist)
+            urls: Output only playlist URLs, one per line or as JSON playlist entries.
 
         Example:
             ytrix ls                          # List your playlists
@@ -45,6 +45,9 @@ class ListingCLI(BaseCLI):
 
         # URLs-only output for piping to plists2mlist
         if urls:
+            if self._json:
+                entries = [{"url": playlist_url(p.id, www=False)} for p in playlists]
+                return self._output({"count": len(entries), "playlists": entries})
             for p in playlists:
                 print(playlist_url(p.id, www=False))
             return None

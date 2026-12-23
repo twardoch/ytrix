@@ -15,6 +15,7 @@ from ytrix.config import (
     get_token_path,
     get_tokens_dir,
     load_config,
+    write_text_atomic,
 )
 
 
@@ -270,13 +271,13 @@ class TestGetTokensDir:
 class TestGetTokenPathMultiProject:
     """Tests for get_token_path with project names."""
 
-    def test_default_project_uses_legacy_path(self, tmp_path: Path) -> None:
-        """Default/None project uses token.json directly."""
+    def test_only_unnamed_project_uses_legacy_path(self, tmp_path: Path) -> None:
+        """Named default and legacy credentials must never share a file."""
         with patch("ytrix.config.Path.home", return_value=tmp_path):
             result = get_token_path(None)
             assert result == tmp_path / ".ytrix" / "token.json"
             result = get_token_path("default")
-            assert result == tmp_path / ".ytrix" / "token.json"
+            assert result == tmp_path / ".ytrix" / "tokens" / "default.json"
 
     def test_named_project_uses_tokens_subdir(self, tmp_path: Path) -> None:
         """Named project uses tokens/{name}.json."""
@@ -407,3 +408,13 @@ def test_legacy_quota_group(configured, group, expected) -> None:
     assert [project.name for project in projects] == expected
     if projects:
         assert projects == [config.get_project()]
+
+
+def test_atomic_write_when_target_is_symlink_then_link_survives(tmp_path) -> None:
+    target = tmp_path / "dotfiles.toml"
+    target.write_text("old")
+    link = tmp_path / "config.toml"
+    link.symlink_to(target)
+    write_text_atomic(link, "new")
+    assert link.is_symlink()
+    assert target.read_text() == "new"

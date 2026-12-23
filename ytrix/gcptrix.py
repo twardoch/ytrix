@@ -160,8 +160,7 @@ def get_project_labels(project_id: str, dry_run: bool = False) -> dict[str, str]
         return {}
 
     output = run_gcloud_command(
-        ["gcloud", "projects", "describe", project_id, "--format=json(labels)"],
-        allow_failure=True,
+        ["gcloud", "projects", "describe", project_id, "--format=json(labels)"]
     )
     if not output:
         return {}

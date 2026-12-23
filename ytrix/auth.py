@@ -2,13 +2,14 @@
 # this_file: ytrix/auth.py
 
 import json
-import os
+import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from google.oauth2.credentials import Credentials
 from google_auth_oauthlib.flow import InstalledAppFlow
 
-from ytrix.config import OAuthConfig, ProjectConfig
+from ytrix.config import OAuthConfig, ProjectConfig, write_text_atomic
 
 SCOPES = ["https://www.googleapis.com/auth/youtube"]
 
@@ -17,9 +18,12 @@ def load_credentials(token_path: Path, oauth: OAuthConfig | ProjectConfig | None
     """Reuse a valid token, refresh it, or authorize a new one locally."""
     creds: Credentials | None = None
     if token_path.exists():
-        creds = Credentials.from_authorized_user_info(json.loads(token_path.read_text()), SCOPES)
-        if creds and creds.valid:
-            return creds
+        token_path.chmod(0o600)
+        info = json.loads(token_path.read_text(encoding="utf-8"))
+        if oauth is None or info.get("client_id") == oauth.client_id:
+            creds = Credentials.from_authorized_user_info(info, SCOPES)
+            if creds.valid:
+                return creds
 
     if creds and creds.expired and creds.refresh_token:
         from google.auth.transport.requests import Request
@@ -38,15 +42,11 @@ def load_credentials(token_path: Path, oauth: OAuthConfig | ProjectConfig | None
             }
         }
         flow = InstalledAppFlow.from_client_config(client_config, SCOPES)
-        creds = flow.run_local_server(port=0)
+        with redirect_stdout(sys.stderr):
+            creds = flow.run_local_server(port=0)
         if creds is None:
             project = f" for project '{oauth.name}'" if isinstance(oauth, ProjectConfig) else ""
             raise RuntimeError(f"Failed to obtain credentials{project}")
 
-    data = creds.to_json()
-    fd = os.open(token_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w") as token:
-        token.write(data)
-    # os.open applies the mode only to a new file, so tighten an existing one as well
-    token_path.chmod(0o600)
+    write_text_atomic(token_path, creds.to_json())
     return creds

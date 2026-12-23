@@ -11,8 +11,10 @@ uv sync
 ## Checks
 
 ```bash
-./test.sh                # Everything CI runs: lint, format, types, tests, smoke test
+./test.sh                # Lint, format, types, tests, checkout smoke test
 ./test.sh --integration  # Also call real YouTube services
+uv build
+./scripts/check_wheel.sh dist/*.whl  # Verify the installed wheel as CI does
 
 uv run pytest            # Tests only
 uv run ruff check --fix . && uv run ruff format .
@@ -27,7 +29,9 @@ Coverage must stay at or above the `fail_under` threshold in `pyproject.toml`.
 
 The version comes from git tags through hatch-vcs. It is written to `ytrix/__version__.py` at build time; that file is gitignored, so never edit or commit it.
 
-`./publish.sh` runs the checks, tags the next version with `gitnextver`, builds from that tag, creates the GitHub release and uploads to PyPI. It commits everything pending, so start from a clean `main`.
+`./publish.sh` runs the checks, tags the next version locally with `gitnextver` and builds from that tag. It commits everything pending, so start from a clean `main`.
+
+Before pushing the branch and tag, the script installs the wheel in a temporary environment outside the checkout. It compares the installed package and CLI versions with the tag and checks the setup guide, typing marker, licence file and metadata. A failed check leaves the tag local. A successful push is followed by GitHub release creation and upload to PyPI.
 
 ## Before submitting
 

@@ -2,6 +2,7 @@
 # this_file: tests/test_cli_projects.py
 
 import json
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -101,6 +102,72 @@ def test_projects_add_escapes_values_and_rejects_bad_names(cli_json, capsys, iso
     assert load_config().get_project_names() == ["good"]
 
 
+def test_projects_add_round_trips_unicode_and_controls_privately(
+    config_file: Path, cli_json: YtrixCLI
+) -> None:
+    group = "🍎\x7fteam"
+    config_file.chmod(0o644)
+    with (
+        patch("ytrix.cli.projects.Prompt.ask", side_effect=["id", "secret"]),
+        patch("builtins.input", side_effect=[group, "", ""]),
+    ):
+        assert cli_json.projects_add("new")["success"]
+    assert load_config().get_project("new").quota_group == group
+    assert config_file.stat().st_mode & 0o777 == 0o600
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ('channel_id = "UC"\nprojects = []\n', "inline"),
+        ('channel_id = "UC"\nprojects = [42]\n', "Invalid"),
+        ('channel_id = "UC', "Invalid"),
+    ],
+)
+def test_projects_add_refuses_incompatible_config(
+    config_file: Path, cli_json: YtrixCLI, text: str, reason: str
+) -> None:
+    config_file.write_text(text)
+    with (
+        patch("ytrix.cli.projects.Prompt.ask", side_effect=["id", "secret"]),
+        patch("builtins.input", side_effect=["", "", ""]),
+    ):
+        result = cli_json.projects_add("new")
+    assert not result["success"] and reason in result["error"]
+    assert config_file.read_text() == text
+
+
+def test_projects_add_failed_replace_preserves_config(
+    config_file: Path, cli_json: YtrixCLI
+) -> None:
+    original = config_file.read_bytes()
+    with (
+        patch("ytrix.cli.projects.Prompt.ask", side_effect=["id", "secret"]),
+        patch("builtins.input", side_effect=["work", "", ""]),
+        patch("ytrix.config.os.replace", side_effect=OSError("disk full")),
+    ):
+        result = cli_json.projects_add("new")
+    assert not result["success"] and "disk full" in result["error"]
+    assert config_file.read_bytes() == original
+    assert list(config_file.parent.iterdir()) == [config_file]
+
+
+def test_projects_add_preserves_edits_during_prompt(config_file: Path, cli_json: YtrixCLI) -> None:
+    edited = 'channel_id = "UC456"\n'
+
+    def edit(*args: Any, **kwargs: Any) -> str:
+        config_file.write_text(edited)
+        return "value"
+
+    with (
+        patch("ytrix.cli.projects.Prompt.ask", side_effect=edit),
+        patch("builtins.input", side_effect=["work", "", ""]),
+    ):
+        result = cli_json.projects_add("new")
+    assert not result["success"] and "changed" in result["error"]
+    assert config_file.read_text() == edited
+
+
 @pytest.fixture
 def config_file():
     path = get_config_dir() / "config.toml"
@@ -159,11 +226,15 @@ def test_projects_select(config_file, capsys, as_json, name):
 @pytest.mark.parametrize("name", ["p1", None])
 def test_projects_auth(config_file, capsys, as_json, name):
     creds = Credentials("access", refresh_token="refresh", client_id="id1", client_secret="secret")
-    with patch(
-        "ytrix.auth.InstalledAppFlow.run_local_server", return_value=creds if name else None
-    ):
+
+    def authorize(*, port: int) -> Credentials | None:
+        print("Please authorize at the following URL")
+        return creds if name else None
+
+    with patch("ytrix.auth.InstalledAppFlow.run_local_server", side_effect=authorize):
         result = YtrixCLI(json_output=as_json).projects_auth(name)
-    out = capsys.readouterr().out
+    out, err = capsys.readouterr()
+    assert "Please authorize" in err and "Please authorize" not in out
     token = get_token_path(name or "p0")
     if name:
         assert json.loads(token.read_text())["token"] == "access"

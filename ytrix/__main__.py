@@ -1,7 +1,9 @@
 """ytrix CLI - YouTube playlist management."""
 # this_file: ytrix/__main__.py
 
+import re
 import sys
+from inspect import signature
 
 import fire
 
@@ -30,22 +32,52 @@ class YtrixCLI(
     """
 
 
-BOOLEAN_FLAGS = ("--verbose", "--json-output", "--json_output", "--quiet")
-
-
 def _is_command(arg: str) -> bool:
     return arg[:1].isalpha() and callable(getattr(YtrixCLI, arg.replace("-", "_"), None))
 
 
 def _bind_boolean_flags(args: list[str]) -> list[str]:
-    """Stop Fire from reading the command as the value of the global flag before it.
+    """Bind negations and reject unused flags before Fire can call a mutating command."""
+    bound, fire_args = fire.parser.SeparateFlagArgs(args.copy())
+    parser = fire.parser.CreateParser()
+    parser.allow_abbrev = False
+    options = parser.parse_args(fire_args)
+    params = dict(signature(YtrixCLI).parameters)
+    command = ""
+    value_index = -1
+    for i, arg in enumerate(bound):
+        if arg in ("--help", "-h"):
+            return [command, "--help"] if command else ["--help"]
+        if not re.match(r"^-(?:-|[a-zA-Z])", arg):
+            if not command and i != value_index and _is_command(arg):
+                command = arg
+                params.update(signature(getattr(YtrixCLI, arg.replace("-", "_"))).parameters)
+                params.pop("self")
+            continue
 
-    Without this, ``ytrix --json-output ls`` means ``json_output="ls"`` and no command.
-    """
-    return [
-        f"{arg}=True" if arg in BOOLEAN_FLAGS and _is_command(following) else arg
-        for arg, following in zip(args, [*args[1:], ""], strict=False)
-    ]
+        flag, equals, _ = arg.partition("=")
+        key = flag.lstrip("-").replace("-", "_")
+        if len(key) == 1:
+            matches = [name for name in params if name.startswith(key)]
+            if len(matches) == 1:
+                key = matches[0]
+        if key.startswith("no") and not equals:
+            name = key[2:].removeprefix("_")
+            if name in params and params[name].annotation in (bool, bool | None):
+                bound[i] = f"--{name}=False"
+                continue
+        if key not in params:
+            print(f"Unknown or ambiguous flag: {flag}", file=sys.stderr)
+            raise SystemExit(2)
+        if not equals and i + 1 < len(bound):
+            if params[key].annotation is bool and _is_command(bound[i + 1]):
+                bound[i] = f"{arg}=True"
+            else:
+                value_index = i + 1
+
+    if options.help and command:
+        return [command, "--help"]
+    return [*bound, "--", *fire_args] if fire_args else bound
 
 
 def main() -> None:

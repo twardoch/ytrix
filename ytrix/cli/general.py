@@ -1,21 +1,30 @@
 """General CLI commands."""
 # this_file: ytrix/cli/general.py
 
+import json
+import re
+import tomllib
 from importlib import resources
+from pathlib import Path
 from typing import Any
 
 from ytrix import __version__, cache, dashboard, quota
 from ytrix.cli.base import BaseCLI, console
-from ytrix.config import get_config_dir, load_config
+from ytrix.config import Config, get_config_dir, get_token_path, load_config
 from ytrix.projects import get_project_manager
 
 
-def _mask_config(content: str, hidden: str = "<hidden>") -> str:
-    """Mask secret assignments while preserving the original layout."""
-    return "\n".join(
-        f"{line.partition('=')[0]}= {hidden}" if "secret" in line.lower() and "=" in line else line
-        for line in content.split("\n")
-    )
+def _mask_config(value: Any, key: str = "") -> Any:
+    """Redact credential fields and URLs with embedded credentials at any depth."""
+    if re.search("secret|password|token|key", key, re.IGNORECASE):
+        return "<hidden>"
+    if isinstance(value, dict):
+        return {name: _mask_config(item, name) for name, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_config(item) for item in value]
+    if isinstance(value, str) and ":" in value and "@" in value:
+        return "<hidden>"
+    return value
 
 
 class GeneralCLI(BaseCLI):
@@ -82,6 +91,21 @@ class GeneralCLI(BaseCLI):
         console.print()
         console.print("For detailed help: [cyan]ytrix <command> --help[/cyan]")
 
+    def _active_token_path(self, data: dict[str, Any]) -> Path:
+        """Resolve the same credentials as an API command without selecting a project."""
+        if not data.get("projects"):
+            return get_token_path()
+        config = Config.model_validate(data)
+        if self._project:
+            return get_token_path(config.get_project(self._project).name)
+        if self._quota_group:
+            return get_token_path(
+                get_project_manager(config).matching_project(self._quota_group).name
+            )
+        if config.oauth and not config.is_multi_project:
+            return get_token_path()
+        return get_token_path(get_project_manager(config).current_project.name)
+
     def config(self) -> dict[str, Any] | None:
         """Show configuration status and setup instructions.
 
@@ -93,34 +117,40 @@ class GeneralCLI(BaseCLI):
         Example:
             ytrix config
         """
-        config_dir = get_config_dir()
-        config_path = config_dir / "config.toml"
-        token_path = config_dir / "token.json"
+        config_path = get_config_dir() / "config.toml"
+        exists = config_path.exists()
+        try:
+            data = tomllib.loads(config_path.read_text(encoding="utf-8")) if exists else {}
+        except ValueError:
+            return self._fail("Cannot parse config.toml. Check the TOML syntax and UTF-8 encoding.")
+        try:
+            token_path = self._active_token_path(data)
+        except ValueError:
+            return self._fail("Cannot resolve the active project. Check config.toml and flags.")
+        content = json.dumps(_mask_config(data), indent=2, default=str)
 
         if self._json:
             result: dict[str, Any] = {
                 "config_path": str(config_path),
-                "config_exists": config_path.exists(),
+                "config_exists": exists,
                 "token_path": str(token_path),
                 "token_exists": token_path.exists(),
             }
-            if config_path.exists():
-                result["config_content"] = _mask_config(config_path.read_text())
+            if exists:
+                result["config_content"] = content
             return self._output(result)
 
         console.print(f"[bold]Config path:[/bold] {config_path}")
         console.print(f"[bold]Token path:[/bold] {token_path}")
         console.print()
 
-        if config_path.exists():
+        if exists:
             console.print("[green]Config file exists[/green]")
             console.print()
-            content = _mask_config(config_path.read_text().strip(), "[dim]<hidden>[/dim]")
-            for line in content.split("\n"):
-                console.print(f"  {line}")
+            console.print(content, markup=False)
             console.print()
             if token_path.exists():
-                console.print("[green]OAuth token cached (authorized)[/green]")
+                console.print("[green]OAuth token cached[/green]")
             else:
                 console.print("[yellow]No OAuth token yet (run a command to authorize)[/yellow]")
         else:
@@ -193,8 +223,8 @@ class GeneralCLI(BaseCLI):
         Args:
             all_projects: Show quota for all configured projects (default: False)
 
-        Note: Only tracks usage within the current session; YouTube does not
-        provide an API to query actual remaining quota.
+        The dashboard tracks this session. Per-project totals include previous
+        sessions since midnight Pacific time.
 
         Example:
             ytrix quota_status
@@ -207,6 +237,13 @@ class GeneralCLI(BaseCLI):
         if self._json:
             output: dict[str, Any] = dict(summary)
             output["reset_in"] = reset_time
+            if all_projects:
+                try:
+                    config = load_config()
+                except FileNotFoundError:
+                    output["projects"] = []
+                else:
+                    output["projects"] = get_project_manager(config).status_summary()
             return self._output(output)
 
         used = int(summary["used"])

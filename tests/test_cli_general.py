@@ -2,14 +2,18 @@
 # this_file: tests/test_cli_general.py
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 from ytrix import __version__, quota
 from ytrix.__main__ import YtrixCLI
-from ytrix.config import get_config_dir
+from ytrix.config import get_config_dir, load_config
+from ytrix.projects import get_project_manager
 
 pytest_plugins = ["tests.cli_fixtures"]
 
@@ -194,15 +198,14 @@ class TestCacheCommands:
 class TestConfigTokenStatus:
     """Tests for config command token status display."""
 
-    def test_config_shows_token_exists(self, cli: YtrixCLI, capsys, tmp_path: Path) -> None:
+    def test_config_shows_token_exists(self, cli: YtrixCLI, capsys) -> None:
         """Config shows green when OAuth token exists."""
-        config_file = tmp_path / "config.toml"
+        config_file = get_config_dir() / "config.toml"
         config_file.write_text("channel_id = 'UCtest'\n[oauth]\nclient_id = 'id'\n")
-        token_file = tmp_path / "token.json"
+        token_file = get_config_dir() / "token.json"
         token_file.write_text('{"access_token": "test"}')
 
-        with patch("ytrix.cli.general.get_config_dir", return_value=tmp_path):
-            cli.config()
+        cli.config()
 
         captured = capsys.readouterr()
         assert "OAuth token cached" in captured.out
@@ -243,9 +246,7 @@ class TestHelpCommand:
 
 
 def test_config_subprocess_emits_one_masked_document(tmp_path: Path) -> None:
-    import json
     import os
-    import subprocess
 
     config = tmp_path / ".ytrix" / "config.toml"
     config.parent.mkdir()
@@ -265,13 +266,110 @@ def test_config_subprocess_emits_one_masked_document(tmp_path: Path) -> None:
     assert "visible" in data["config_content"]
 
 
+@pytest.mark.parametrize("as_json", [True, False])
+def test_config_redacts_nested_credentials_and_proxy(as_json, capsys) -> None:
+    (get_config_dir() / "config.toml").write_text("""
+channel_id = "UC123"
+proxies = ["https://private-user:private-pass@localhost:80"]
+[[projects]]
+name = "studio"
+client_id = "visible"
+client_secret = '''private-first
+private-second'''
+[projects.extra]
+accessTOKEN = "private-token"
+api_key = "private-key"
+password = ["private-password"]
+""")
+    YtrixCLI(json_output=as_json).config()
+    out = capsys.readouterr().out
+    assert "private-" not in out
+    assert "visible" in out and out.count("<hidden>") == 5
+
+
+@pytest.mark.parametrize("as_json", [True, False])
+def test_config_parse_failure_hides_content(as_json, capsys) -> None:
+    (get_config_dir() / "config.toml").write_text("client_secret = '''\nprivate-value")
+    YtrixCLI(json_output=as_json).config()
+    out = capsys.readouterr().out
+    assert "private-value" not in out
+    assert "parse" in out
+    if as_json:
+        assert "config_content" not in json.loads(out)
+
+
+def test_config_named_token_status(capsys) -> None:
+    folder = get_config_dir()
+    (folder / "config.toml").write_text("""
+channel_id = "UC123"
+[[projects]]
+name = "studio"
+client_id = "a"
+client_secret = "a"
+""")
+    token = folder / "tokens" / "studio.json"
+    token.parent.mkdir()
+    token.write_text("{}")
+    result = YtrixCLI(json_output=True).config()
+    assert result["token_path"] == str(token)
+    assert result["token_exists"] is True
+    assert not (folder / "quota_state.json").exists()
+    YtrixCLI().config()
+    assert "OAuth token cached" in capsys.readouterr().out
+
+
+def test_config_active_project_and_overrides(cli_json: YtrixCLI) -> None:
+    folder = get_config_dir()
+    (folder / "config.toml").write_text("""
+channel_id = "UC123"
+[[projects]]
+name = "studio"
+quota_group = "music"
+client_id = "a"
+client_secret = "a"
+[[projects]]
+name = "backup"
+client_id = "b"
+client_secret = "b"
+""")
+    manager = get_project_manager(load_config())
+    manager.select_project("backup")
+    for options, name in [
+        ({}, "backup"),
+        ({"project": "studio", "quota_group": "default"}, "studio"),
+        ({"quota_group": "music"}, "studio"),
+    ]:
+        result = YtrixCLI(json_output=True, **options).config()
+        assert result["token_path"] == str(folder / "tokens" / f"{name}.json")
+    assert manager.current_project.name == "backup"
+    assert YtrixCLI(project="missing", json_output=True).config()["success"] is False
+
+
+def test_config_legacy_with_named_backup(cli_json: YtrixCLI) -> None:
+    folder = get_config_dir()
+    (folder / "config.toml").write_text("""
+channel_id = "UC123"
+[oauth]
+client_id = "legacy"
+client_secret = "a"
+[[projects]]
+name = "backup"
+client_id = "b"
+client_secret = "b"
+""")
+    assert cli_json.config()["token_path"] == str(folder / "token.json")
+
+
 def test_config_masks_json_secret(capsys) -> None:
     (get_config_dir() / "config.toml").write_text(
         "channel_id = 'UC123'\n[oauth]\nclient_secret = 'sensitive'"
     )
     result = YtrixCLI(json_output=True).config()
     assert json.loads(capsys.readouterr().out) == result
-    assert result["config_content"] == "channel_id = 'UC123'\n[oauth]\nclient_secret = <hidden>"
+    assert json.loads(result["config_content"]) == {
+        "channel_id": "UC123",
+        "oauth": {"client_secret": "<hidden>"},
+    }
 
 
 def test_config_missing_bundled_setup(capsys, tmp_path: Path) -> None:
@@ -287,6 +385,37 @@ def test_quota_status_json(capsys) -> None:
     assert result["used"] == 50
     assert result["operations"] == {"playlists.insert": 1}
     assert result["reset_in"].endswith("m")
+
+
+@pytest.mark.parametrize("configured", [True, False])
+def test_quota_status_json_no_projects(cli_json: YtrixCLI, configured: bool) -> None:
+    if configured:
+        (get_config_dir() / "config.toml").write_text("channel_id = 'UC123'")
+    assert cli_json.quota_status(all_projects=True)["projects"] == []
+
+
+def test_quota_status_json_reads_persisted_projects(cli_json: YtrixCLI) -> None:
+    (get_config_dir() / "config.toml").write_text("""
+channel_id = "UC123"
+[[projects]]
+name = "studio"
+client_id = "a"
+client_secret = "a"
+""")
+    get_project_manager(load_config()).record_quota(51)
+    result = subprocess.run(
+        [sys.executable, "-m", "ytrix", "--json-output", "quota_status", "--all-projects"],
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=30,
+    )
+    projects = json.loads(result.stdout)["projects"]
+    assert cli_json.quota_status(all_projects=True)["projects"] == projects
+    (project,) = projects
+    assert project["name"] == "studio"
+    assert project["quota_used"] == 51
+    assert project["current"] is True
 
 
 def test_quota_status_without_projects(capsys) -> None:

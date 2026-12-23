@@ -9,7 +9,7 @@ from enum import Enum, auto
 from typing import Any
 
 from google.oauth2.credentials import Credentials
-from googleapiclient.discovery import Resource, build
+from googleapiclient.discovery import Resource
 from googleapiclient.errors import HttpError
 from rich.console import Console
 from rich.panel import Panel
@@ -26,6 +26,7 @@ from ytrix.auth import load_credentials
 from ytrix.config import Config, get_token_path
 from ytrix.logging import logger
 from ytrix.models import Playlist, Video
+from ytrix.projects import build_youtube_client
 from ytrix.quota import get_time_until_reset, record_quota
 
 console = Console(stderr=True)
@@ -460,8 +461,7 @@ def get_credentials(config: Config) -> Credentials:
 
 def get_youtube_client(config: Config) -> Resource:
     """Get authenticated YouTube API client."""
-    creds = get_credentials(config)
-    return build("youtube", "v3", credentials=creds)
+    return build_youtube_client(get_credentials(config))
 
 
 def create_playlist_raw(

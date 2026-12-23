@@ -29,6 +29,22 @@ def reset_manager_between_tests() -> Generator[None, None, None]:
 class TestApiProxy:
     """Tests for API proxy configuration."""
 
+    def test_proxy_exclusion_stops_before_direct_connection(self, monkeypatch) -> None:
+        monkeypatch.setenv("no_proxy", ".googleapis.com")
+        with (
+            patch("ytrix.projects.get_proxy_url", return_value="http://proxy.example.com:8080"),
+            pytest.raises(RuntimeError, match="proxy"),
+        ):
+            _create_proxied_http()
+
+    def test_unusable_proxy_blocks_direct_connection(self) -> None:
+        with (
+            patch("ytrix.projects.get_proxy_url", return_value="http://proxy.example.com:8080"),
+            patch("httplib2.socks", None),
+            pytest.raises(RuntimeError, match="proxy"),
+        ):
+            _create_proxied_http()
+
     def test_create_proxied_http_without_proxy(self, monkeypatch: pytest.MonkeyPatch) -> None:
         """Creates httplib2.Http without proxy when vars not set."""
         monkeypatch.delenv("WEBSHARE_PROXY_USER", raising=False)
@@ -47,6 +63,7 @@ class TestApiProxy:
         monkeypatch.setenv("WEBSHARE_PROXY_PASS", "testpass")
         monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
         monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
+        monkeypatch.setenv("no_proxy", "")
 
         http = _create_proxied_http()
         assert http is not None
@@ -54,6 +71,8 @@ class TestApiProxy:
         assert not callable(http.proxy_info)
         assert http.proxy_info.proxy_host == "proxy.example.com"
         assert http.proxy_info.proxy_port == 8080
+        assert http.proxy_info.isgood()
+        assert http.proxy_info.applies_to("youtube.googleapis.com")
 
 
 class TestProjectState:
@@ -399,6 +418,13 @@ class TestGetProjectManager:
             m2 = get_project_manager()
             assert m1 is m2
 
+    def test_reloaded_client_id_discards_cached_credentials(self) -> None:
+        with patch("ytrix.projects.load_credentials", side_effect=["old", "new"]):
+            for client_id in ("old", "new"):
+                project = ProjectConfig(name="main", client_id=client_id, client_secret="s")
+                manager = get_project_manager(Config(channel_id="UC123", projects=[project]))
+                assert manager.get_credentials() == client_id
+
     def test_reset_clears_singleton(self, tmp_path: Path) -> None:
         """Reset clears the cached manager."""
         config = Config(
@@ -454,7 +480,7 @@ class TestGetCredentials:
         )
         token_path = tmp_path / "tokens" / "main.json"
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text('{"token": "test", "refresh_token": "rt"}')
+        token_path.write_text('{"token": "test", "refresh_token": "rt", "client_id": "id1"}')
 
         mock_creds = MagicMock()
         mock_creds.valid = True
@@ -479,7 +505,7 @@ class TestGetCredentials:
         )
         token_path = tmp_path / "tokens" / "main.json"
         token_path.parent.mkdir(parents=True, exist_ok=True)
-        token_path.write_text('{"token": "test", "refresh_token": "rt"}')
+        token_path.write_text('{"token": "test", "refresh_token": "rt", "client_id": "id1"}')
 
         mock_creds = MagicMock()
         mock_creds.valid = False
@@ -922,6 +948,7 @@ def test_unknown_rate_limit_leaves_current_project_available():
 def test_failed_quota_state_replace_preserves_previous_file() -> None:
     config = Config(channel_id="UC123", oauth=OAuthConfig(client_id="id", client_secret="secret"))
     manager = ProjectManager(config)
+    manager.record_quota(1)
     before = manager.state_path.read_bytes()
     manager.current_state.quota_used = 50
     with patch("os.replace", side_effect=OSError("disk full")), pytest.raises(OSError):
@@ -962,10 +989,11 @@ def test_context_by_environment_excludes_exhausted():
     assert manager.select_context().name == "prod"
 
 
-def test_mixed_named_default_does_not_use_legacy_token(isolated_home: Path) -> None:
+@pytest.mark.parametrize("legacy", [True, False])
+def test_mixed_named_default_does_not_use_legacy_token(isolated_home: Path, legacy: bool) -> None:
     config = Config(
         channel_id="UC123",
-        oauth=OAuthConfig(client_id="legacy", client_secret="s"),
+        oauth=OAuthConfig(client_id="legacy", client_secret="s") if legacy else None,
         projects=[ProjectConfig(name="default", client_id="named", client_secret="s")],
     )
     manager = ProjectManager(config)

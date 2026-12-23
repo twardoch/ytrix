@@ -138,8 +138,8 @@ class BatchCLI(BaseCLI):
         Handles API quota limits gracefully - use --resume to continue after quota resets.
 
         Features:
-            - Skips playlists that already exist with identical videos
-            - Updates existing playlists if >75% videos match
+            - Skips targets with every distinct source video ID, even with extra videos
+            - Adds missing videos when at least 75% of distinct source IDs match
             - Journals progress for resume across sessions
             - Resumes incomplete copies after temporary errors
 

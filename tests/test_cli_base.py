@@ -1,6 +1,7 @@
 """Tests for base CLI behaviour."""
 # this_file: tests/test_cli_base.py
 
+import json
 import sys
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ from ytrix import quota
 from ytrix.__main__ import YtrixCLI, _bind_boolean_flags, main
 from ytrix.cli.base import read_playlist_lines
 from ytrix.config import Config, OAuthConfig, ProjectConfig
+from ytrix.models import Playlist, Video
 from ytrix.projects import get_project_manager
 
 
@@ -196,6 +198,75 @@ def test_flag_values_are_left_alone():
     assert _bind_boolean_flags(["--json-output"]) == ["--json-output"]
     args = ["--project", "ls", "--json-output", "ls"]
     assert _bind_boolean_flags(args) == ["--project", "ls", "--json-output=True", "ls"]
+
+
+@pytest.mark.parametrize("flag", ["--no-dedup", "--nodedup", "--dedup=False"])
+def test_negated_dedup_creates_new_playlist(flag, monkeypatch, capsys):
+    videos = [Video(id=str(i), title="Video", channel="Channel", position=i) for i in range(4)]
+    source = Playlist(id="PLsource", title="Source", videos=videos)
+    target = Playlist(id="PLexisting", title="Existing", videos=videos[:3])
+    monkeypatch.setattr(sys, "argv", ["ytrix", "--json-output", "plist2mlist", source.id, flag])
+    with (
+        patch("ytrix.cli.copying.extractor.extract_playlist", return_value=source),
+        patch("ytrix.cli.copying.load_config"),
+        patch("ytrix.cli.copying.load_target_playlists_with_videos", return_value=[target]) as load,
+        patch.object(YtrixCLI, "_get_youtube_client") as client,
+        patch("ytrix.api.create_playlist", return_value="PLnew"),
+        patch("ytrix.api.add_video_to_playlist") as add,
+    ):
+        main()
+    load.assert_not_called()
+    assert json.loads(capsys.readouterr().out)["playlist_id"] == "PLnew"
+    assert [call.args for call in add.call_args_list] == [
+        (client.return_value, "PLnew", video.id) for video in videos
+    ]
+
+
+@pytest.mark.parametrize(
+    "flags", [["--no-title"], ["--notitle"], ["--dry-rum"], ["--urls"], ["-z"], ["--", "--typo"]]
+)
+def test_unknown_flags_stop_before_dispatch(flags, monkeypatch, isolated_home, capsys):
+    monkeypatch.setattr(sys, "argv", ["ytrix", "plist2mlist", "PLsource", *flags])
+    with (
+        patch("ytrix.cli.copying.extractor.extract_playlist") as extract,
+        patch("ytrix.cli.copying.load_config"),
+        patch("ytrix.cli.copying.load_target_playlists_with_videos", return_value=[]),
+        patch.object(YtrixCLI, "_get_youtube_client"),
+        patch("ytrix.api.create_playlist") as create,
+        pytest.raises(SystemExit) as exc,
+    ):
+        main()
+    extract.assert_not_called()
+    create.assert_not_called()
+    assert not (isolated_home / ".ytrix").exists()
+    assert exc.value.code == 2
+    assert flags[-1] in capsys.readouterr().err
+
+
+def test_negation_uses_selected_command_signature():
+    args = ["--project", "ls", "--no-quiet", "plists2info", "file", "--no-parallel", "-o", "out"]
+    assert _bind_boolean_flags(args) == [
+        "--project",
+        "ls",
+        "--quiet=False",
+        "plists2info",
+        "file",
+        "--parallel=False",
+        "-o",
+        "out",
+    ]
+
+
+@pytest.mark.parametrize("flags", [["--help"], ["--", "--help"]])
+def test_command_help_does_not_run_copy(monkeypatch, capsys, flags):
+    monkeypatch.setattr(sys, "argv", ["ytrix", "plist2mlist", "PLsource", *flags])
+    with (
+        patch("ytrix.cli.copying.extractor.extract_playlist") as extract,
+        pytest.raises(SystemExit),
+    ):
+        main()
+    extract.assert_not_called()
+    assert "dedup" in capsys.readouterr().err
 
 
 def test_reminder_once_per_version(isolated_home, capsys):

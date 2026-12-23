@@ -180,13 +180,19 @@ def get_config_dir() -> Path:
     return config_dir
 
 
-def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+def write_text_atomic(path: Path, text: str) -> None:
     """Replace private state only after the complete file has closed successfully."""
+    path = path.resolve()  # Keep a symlinked config a symlink
     path.parent.mkdir(parents=True, exist_ok=True)
-    with NamedTemporaryFile("w", dir=path.parent, delete_on_close=False) as temp:
-        json.dump(data, temp, indent=2)
+    with NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete_on_close=False) as temp:
+        temp.write(text)
         temp.close()
         os.replace(temp.name, path)
+
+
+def write_json_atomic(path: Path, data: dict[str, Any]) -> None:
+    """Save quota state or a batch journal as private JSON."""
+    write_text_atomic(path, json.dumps(data, indent=2))
 
 
 def get_tokens_dir() -> Path:
@@ -206,7 +212,7 @@ def get_token_path(project_name: str | None = None) -> Path:
     Returns:
         Path to token JSON file.
     """
-    if project_name is None or project_name == "default":
+    if project_name is None:
         return get_config_dir() / "token.json"
     return get_tokens_dir() / f"{project_name}.json"
 

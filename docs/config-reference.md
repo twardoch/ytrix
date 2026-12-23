@@ -64,7 +64,9 @@ priority      = 0
 2. `--quota-group` selects an available project in the group.
 3. Without either flag, two or more named projects use the project manager. Otherwise `[oauth]` takes precedence. A lone named project is used when `[oauth]` is absent.
 
-With one named backup and `[oauth]`, legacy calls count towards session usage and leave the backup's quota untouched. In a mixed configuration, a named project called `default` uses `tokens/default.json` separately from the legacy `token.json`. The named project may require sign-in again.
+With one named backup and `[oauth]`, legacy calls count towards session usage and leave the backup's quota untouched. A named project called `default` always uses `tokens/default.json` and may require a new sign-in.
+
+`projects_add` validates the complete file before replacing it with owner-only permissions (`0600`). Use `[[projects]]` tables. If the file contains an inline `projects = [...]` array, the command leaves it unchanged. Remove an empty array or convert its entries to tables before adding a project.
 
 ### Context Switching
 
@@ -94,6 +96,12 @@ A batch copy of 10 playlists × 100 videos ≈ 50,500 units (needs ~5 projects a
 
 | Path                          | Contents                      |
 | ----------------------------- | ----------------------------- |
-| `~/.ytrix/token.json`         | OAuth token (single project)  |
+| `~/.ytrix/token.json`         | Legacy `[oauth]` token        |
 | `~/.ytrix/tokens/{name}.json` | Per-project OAuth tokens      |
 | `~/.ytrix/quota_state.json`   | Daily quota usage per project |
+
+On load, ytrix restricts token permissions to `0600`. It checks the configured client ID before reusing or refreshing a token. If the ID changes, authorize again. A cached file shown by `config` only indicates that the file exists.
+
+## API proxies
+
+Set `WEBSHARE_PROXY_USER`, `WEBSHARE_PROXY_PASS`, `WEBSHARE_DOMAIN_NAME` and `WEBSHARE_PROXY_PORT` to route legacy and named YouTube API clients through the proxy. If the transport cannot use the proxy or `no_proxy` excludes `youtube.googleapis.com`, client setup stops before making a direct request.

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -22,13 +23,15 @@ from typing import Any, TypedDict
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
+from google.oauth2.credentials import Credentials
+from googleapiclient.discovery import Resource
+
 from ytrix.auth import load_credentials
 from ytrix.config import (
     Config,
     ProjectConfig,
     get_config_dir,
     get_token_path,
-    get_tokens_dir,
     write_json_atomic,
 )
 from ytrix.info import get_proxy_url
@@ -48,8 +51,11 @@ def _create_proxied_http() -> Any:
     if not proxy_url:
         return httplib2.Http(timeout=60)
 
-    # Use httplib2's built-in proxy_info_from_url for simpler parsing
     proxy_info = httplib2.proxy_info_from_url(proxy_url)
+    is_usable: Callable[[], bool | None] = proxy_info.isgood
+    applies_to: Callable[[str], bool] = proxy_info.applies_to
+    if not is_usable() or not applies_to("youtube.googleapis.com"):
+        raise RuntimeError("Cannot use configured API proxy. Check PySocks and no_proxy settings.")
 
     # Parse for logging only
     parsed = urlparse(proxy_url)
@@ -60,6 +66,15 @@ def _create_proxied_http() -> Any:
     )
 
     return httplib2.Http(proxy_info=proxy_info, timeout=60)
+
+
+def build_youtube_client(credentials: Credentials) -> Resource:
+    """Use the same API transport for legacy and named projects."""
+    import google_auth_httplib2
+    from googleapiclient.discovery import build
+
+    http = google_auth_httplib2.AuthorizedHttp(credentials, http=_create_proxied_http())
+    return build("youtube", "v3", http=http)
 
 
 # YouTube API quota extension request form
@@ -253,7 +268,6 @@ class ProjectManager:
                 state.is_exhausted = False
                 state.last_error = None
                 state.last_reset_date = today
-        self._save_state()
 
     @property
     def project_names(self) -> list[str]:
@@ -467,6 +481,14 @@ class ProjectManager:
             self.select_project(force_project)
             return self.current_project
 
+        selected = self.matching_project(quota_group, environment)
+        self.select_project(selected.name)
+        return selected
+
+    def matching_project(
+        self, quota_group: str | None, environment: str | None = None
+    ) -> ProjectConfig:
+        """Find the preferred available project without changing the saved selection."""
         candidates = list(self.config.projects) if self.config.projects else []
 
         # Filter by quota_group
@@ -491,9 +513,7 @@ class ProjectManager:
 
         # Sort by priority and select first
         candidates.sort(key=lambda p: p.priority)
-        selected = candidates[0]
-        self.select_project(selected.name)
-        return selected
+        return candidates[0]
 
     def get_credentials(self) -> Any:
         """Get OAuth credentials for current project.
@@ -504,10 +524,7 @@ class ProjectManager:
             return self._credentials
 
         project = self.current_project
-        token_path = get_token_path(project.name)
-        if self.config.oauth and self.config.projects and project.name == "default":
-            # The legacy account already owns token.json.
-            token_path = get_tokens_dir() / "default.json"
+        token_path = get_token_path(project.name if self.config.projects else None)
         self._credentials = load_credentials(token_path, project)
         return self._credentials
 
@@ -520,23 +537,14 @@ class ProjectManager:
         if self._client is not None:
             return self._client
 
-        import google_auth_httplib2
-        from googleapiclient.discovery import build
-
-        creds = self.get_credentials()
-
-        # Create proxied HTTP transport
-        http = _create_proxied_http()
-        authed_http = google_auth_httplib2.AuthorizedHttp(creds, http=http)
-
-        self._client = build("youtube", "v3", http=authed_http)
+        self._client = build_youtube_client(self.get_credentials())
         return self._client
 
     def status_summary(self) -> list[ProjectStatus]:
         """Get status summary for all projects, grouped by quota_group."""
         self._check_quota_reset()
         result: list[ProjectStatus] = []
-        current_name = self.current_project.name
+        current_name = self.current_project.name if self.project_names else None
 
         for name in self.project_names:
             state = self.get_state(name)
@@ -611,14 +619,14 @@ def get_project_manager(config: Config | None = None) -> ProjectManager:
     """Get or create the global project manager.
 
     Args:
-        config: Configuration to use. If None and no manager exists,
-               loads config from disk.
+        config: A changed configuration invalidates the cached client and credentials.
+            If omitted, use the existing manager or load settings from disk.
 
     Returns:
         Global ProjectManager instance.
     """
     global _manager
-    if _manager is None:
+    if _manager is None or (config is not None and config != _manager.config):
         if config is None:
             from ytrix.config import load_config
 

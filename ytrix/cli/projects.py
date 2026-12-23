@@ -10,7 +10,7 @@ from rich.prompt import Prompt
 
 from ytrix import quota
 from ytrix.cli.base import BaseCLI, console
-from ytrix.config import ProjectConfig, get_config_dir, load_config
+from ytrix.config import Config, ProjectConfig, get_config_dir, load_config, write_text_atomic
 from ytrix.projects import ProjectStatus, get_project_manager
 
 
@@ -198,15 +198,15 @@ class ProjectsCLI(BaseCLI):
                 hint="Run a command first to create the default config",
             )
 
-        # Load existing config
-        with open(config_file, "rb") as f:
-            config_data = tomllib.load(f)
+        try:
+            config_text = config_file.read_text(encoding="utf-8")
+            config = Config.model_validate(tomllib.loads(config_text))
+        except (ValueError, OSError):
+            return self._fail("Invalid or unreadable config.toml")
 
-        # Check if project name already exists
-        existing_projects = config_data.get("projects", [])
-        for proj in existing_projects:
-            if proj.get("name") == name:
-                return self._fail(f"Project '{name}' already exists in config")
+        existing_projects = config.projects or []
+        if any(proj.name == name for proj in existing_projects):
+            return self._fail(f"Project '{name}' already exists in config")
 
         ui = Console(stderr=True) if self._json else console
         ui.print(f"[bold]Adding new project: {name}[/bold]")
@@ -235,10 +235,6 @@ class ProjectsCLI(BaseCLI):
             return None
         quota_group, environment, priority = options
 
-        # Read current config as text to preserve formatting
-        config_text = config_file.read_text()
-
-        # Validate first: a bad entry would make the whole config unloadable
         try:
             project = ProjectConfig(
                 name=name,
@@ -248,15 +244,23 @@ class ProjectsCLI(BaseCLI):
                 environment=environment,
                 priority=priority,
             )
+            # TOML forbids literal DEL and JSON's surrogate-pair escapes.
+            fields = "\n".join(
+                f"{key} = {json.dumps(value, ensure_ascii=False)}" for key, value in project
+            ).replace("\x7f", r"\u007f")
+            proposed = f"{config_text}\n[[projects]]\n{fields}\n"
+            Config.model_validate(tomllib.loads(proposed))
+            if config_file.read_text(encoding="utf-8") != config_text:
+                return self._fail("config.toml changed during setup. Run projects_add again.")
+            write_text_atomic(config_file, proposed)
         except ValidationError as e:
             return self._fail(e.errors()[0]["msg"])
-
-        # JSON string and integer literals are valid TOML, so this also escapes quotes
-        fields = "\n".join(f"{key} = {json.dumps(value)}" for key, value in project)
-        new_project = f"\n[[projects]]\n{fields}\n"
-
-        # Append to config
-        config_file.write_text(config_text.rstrip() + "\n" + new_project)
+        except tomllib.TOMLDecodeError:
+            return self._fail(
+                "Cannot append to an inline projects array. Use array-of-tables syntax instead."
+            )
+        except OSError as e:
+            return self._fail(f"Could not update config.toml: {e}")
 
         if self._json:
             return self._output(
@@ -280,7 +284,7 @@ class ProjectsCLI(BaseCLI):
 
     @staticmethod
     def _project_options(
-        ui: Console, existing_projects: list[dict[str, Any]]
+        ui: Console, existing_projects: list[ProjectConfig]
     ) -> tuple[str, str, int] | None:
         """Prompt for quota settings and confirm unusually large groups."""
         # Prompt for quota_group (ToS compliance)
@@ -312,9 +316,7 @@ class ProjectsCLI(BaseCLI):
             return None
 
         # Validate: warn if too many projects in same quota_group
-        projects_in_group = [
-            p for p in existing_projects if p.get("quota_group", "default") == quota_group
-        ]
+        projects_in_group = [p for p in existing_projects if p.quota_group == quota_group]
         if len(projects_in_group) >= 5:
             ui.print()
             ui.print(

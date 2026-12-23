@@ -35,7 +35,7 @@ client_secret = "your-client-secret"
 1. Create OAuth 2.0 credentials (Desktop app)
 1. Download and note client_id and client_secret
 
-First run will open browser for OAuth authorization. Token is cached in `~/.ytrix/token.json`.
+The first API command opens a browser for OAuth authorization. The prompt goes to stderr. The `[oauth]` token lives in `~/.ytrix/token.json`. Named projects use `~/.ytrix/tokens/{name}.json`, including `default`. Changing the client ID requires a new sign-in.
 
 ### Multi-Project Setup (For Heavy Usage)
 
@@ -82,6 +82,7 @@ ytrix --quota-group client ...    # Restrict to projects in group
 ```bash
 ytrix quota_status                # Show current quota usage
 ytrix quota_status --all-projects # Show all projects
+ytrix --json-output quota_status --all-projects  # Saved daily totals in projects[]
 ```
 
 Quota costs:
@@ -135,6 +136,7 @@ ytrix <command> --help     # Help for any command
 ytrix ls                      # Show all your playlists
 ytrix ls --count              # Include video counts (slower)
 ytrix --json-output ls        # JSON format for scripting
+ytrix --json-output ls --urls # JSON with one url field per playlist
 ```
 
 ### List another channel's playlists
@@ -154,7 +156,7 @@ ytrix plist2mlist PLxxxxxx --no-dedup   # Skip duplicate check
 ytrix plist2mlist PLxxxxxx --privacy unlisted  # public, unlisted, private
 ```
 
-Dedup: exact match skips, >75% match updates, otherwise a new playlist.
+Matching uses distinct source video IDs. If a target contains them all, ytrix skips the copy even if the target has extra videos. If the best match contains at least 75% but less than 100%, ytrix adds the missing videos. Below 75%, it creates a new playlist. `--no-dedup` always requests a new copy.
 
 ### Merge multiple playlists
 
@@ -173,8 +175,7 @@ ytrix plists2mlists playlists.txt --resume    # Resume interrupted batch
 
 Features:
 
-- **Deduplication**: Skips playlists that already exist with identical videos
-- **Smart matching**: Updates existing playlists if >75% videos match
+- **Matching** uses the same rules as a single copy. An update adds each missing video ID once.
 - **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. Permanently rejected videos are listed in the summary.
 - **Interrupted creation**. If YouTube may have created a playlist, resume checks for its exact title. Review any matching links before continuing. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
 

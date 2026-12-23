@@ -15,11 +15,17 @@ All notable changes to this project will be documented in this file.
 - `plists2mlists` copies each source once, resumes missing video occurrences, reports skipped IDs and keeps unfinished tasks. Dry runs preserve the journal.
 - Resume shows matching playlist links for uncertain creations so you can check them before retrying.
 - Batch retries use the new client, respect the switch limit and skip exhausted or cooling projects.
-- `gcp_clone` and `gcp_init` report only the services, accounts and billing links that really succeeded.
+- `gcp_clone` and `gcp_init` list failed steps and successful resources in JSON. Partial setup returns `success: false`.
 - Indented comments in playlist files are ignored, and parallel extraction reports every failed video.
 - `projects` and `quota_status --all-projects` show real usage. API calls were never counted per project; list calls and position updates were not counted at all.
-- `ytrix --json-output config` masks client secrets.
-- `projects_add` rejects invalid names and escapes quotes, so it can no longer make `config.toml` unreadable.
+- `config` shows the active token path, hides nested and multiline credentials and proxy passwords, and withholds invalid TOML.
+- `projects_add` validates the complete UTF-8 configuration before replacing it privately. Inline project arrays are left untouched.
+- Named projects, including `default`, have separate tokens. Changing the OAuth client ID triggers sign-in. Existing tokens become owner-only on load and replacements are atomic.
+- OAuth prompts go to stderr. JSON output includes saved usage for `quota_status --all-projects` and URL entries for `ls --urls`.
+- If the `WEBSHARE_*` variables are set, YouTube API calls now really go through that proxy, for legacy and named projects alike, and stop if it is unusable. They used to connect directly without saying so.
+- The CLI starts on systems without a timezone database.
+- `--no-dedup` and `--nodedup` request a new copy. Unknown flags stop commands before playlist changes. The guide now explains the inclusive 75% threshold and matches with extra target videos.
+- CI and publishing verify the installed wheel outside the checkout. Publishing checks the version against the local tag before pushing.
 - `plist2mlist --dry-run` works without a config file.
 - `plist2info --video` recognises already downloaded videos whose titles contain dots.
 - Transcripts and `playlist.yaml` include the upload date.

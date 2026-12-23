@@ -1,11 +1,12 @@
 """Tests for listing CLI behaviour."""
 # this_file: tests/test_cli_listing.py
 
+import json
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-from ytrix.__main__ import YtrixCLI
+from ytrix.__main__ import YtrixCLI, main
 from ytrix.config import Config
 from ytrix.models import Playlist, Video
 
@@ -175,6 +176,17 @@ class TestList:
         assert parsed["count"] == 1
         assert parsed["playlists"][0]["id"] == "PLuser1"
 
+    def test_list_urls_json(self, monkeypatch, capsys) -> None:
+        monkeypatch.setattr("sys.argv", ["ytrix", "--json-output", "ls", "--user=@test", "--urls"])
+        playlists = [Playlist(id="PL1", title="Playlist 1")]
+        with patch("ytrix.cli.listing.extractor.extract_channel_playlists", return_value=playlists):
+            main()
+
+        assert json.loads(capsys.readouterr().out) == {
+            "count": 1,
+            "playlists": [{"url": "https://youtube.com/playlist?list=PL1"}],
+        }
+
     def test_list_urls_output(
         self, cli: YtrixCLI, mock_config: Config, mock_youtube_client: MagicMock, capsys
     ) -> None:
@@ -191,7 +203,7 @@ class TestList:
         ):
             result = cli.ls(urls=True)
 
-        assert result is None  # No JSON return for urls mode
+        assert result is None
         captured = capsys.readouterr()
         lines = captured.out.strip().split("\n")
         assert len(lines) == 2

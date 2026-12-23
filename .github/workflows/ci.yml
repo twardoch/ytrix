@@ -33,6 +33,10 @@ jobs:
         run: uv run pytest --cov --cov-report=term-missing
       - name: Functional smoke test
         run: ./examples/functional_smoke.sh
+      - name: Verify installed wheel outside the checkout
+        run: |
+          uv build
+          ./scripts/check_wheel.sh dist/*.whl
   docs:
     runs-on: ubuntu-latest
     needs: test

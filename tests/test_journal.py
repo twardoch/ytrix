@@ -166,7 +166,7 @@ class TestJournalPersistence:
         create_journal([("PL2", "Preview")], preview=True)
         assert journal_path.read_text() == contents
 
-    @pytest.mark.parametrize("operation", ["json.dump", "os.replace"])
+    @pytest.mark.parametrize("operation", ["json.dumps", "os.replace"])
     def test_interrupted_save_preserves_previous_journal(
         self, temp_journal_dir: Path, operation: str
     ) -> None:

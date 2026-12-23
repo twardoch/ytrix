@@ -42,6 +42,7 @@ class TestGcpCommands:
             assert result["success"] is False
             assert "gcloud" in result["error"].lower()
             assert json.loads(output) == result
+            assert result["failed"] == ["gcloud"]
         else:
             assert result is None
             assert "gcloud CLI not found" in output
@@ -56,6 +57,8 @@ def test_gcp_clone_json_and_help(gcloud, capsys):
         result = YtrixCLI(json_output=True).gcp_clone("source", "copy", dry_run=True)
     accounts.assert_called_once_with("source", True)
     assert result["success"]
+    assert not result["project_created"]
+    assert result["failed"] == []
     output = capsys.readouterr()
     assert json.loads(output.out) == result
     assert "Would run: gcloud projects create source-copy" in output.err
@@ -142,6 +145,24 @@ def test_failed_project_step_stops_command(gcloud, capsys, command, args, respon
     assert gcloud.call_count == 2 + len(responses)
 
 
+@pytest.mark.parametrize(
+    ("command", "args", "responses", "step"),
+    [
+        ("gcp_init", ("target",), [DENIED], "authentication"),
+        ("gcp_init", ("target",), [*AUTH, DENIED], "check_target"),
+        ("gcp_init", ("target",), [*AUTH, reply([]), DENIED], "create_project"),
+        ("gcp_clone", ("source", "copy"), [*AUTH, reply(), DENIED], "check_target"),
+        ("gcp_clone", ("source", "copy"), [*AUTH, DENIED], "source_access"),
+    ],
+)
+def test_setup_stops_with_failed_step(gcloud, capsys, command, args, responses, step):
+    gcloud.side_effect = responses
+    result = getattr(YtrixCLI(json_output=True), command)(*args)
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["failed"] == [step]
+    assert result["error"] and gcloud.call_count == len(responses)
+
+
 @pytest.mark.parametrize("as_json", [False, True])
 def test_inventory(gcloud, capsys, as_json):
     gcloud.side_effect = [
@@ -201,7 +222,8 @@ def test_restricted_inventory(gcloud, capsys):
     assert output.count("(none)") == 3
 
 
-def test_clone_copies_only_enabled_services_and_custom_accounts(gcloud, capsys):
+@pytest.mark.parametrize("as_json", [False, True])
+def test_clone_copies_only_enabled_services_and_custom_accounts(gcloud, capsys, as_json):
     gcloud.side_effect = [
         *AUTH,
         reply("source"),
@@ -217,7 +239,7 @@ def test_clone_copies_only_enabled_services_and_custom_accounts(gcloud, capsys):
         reply(ACCOUNTS),
         reply(),
     ]
-    YtrixCLI().gcp_clone("source", "copy")
+    result = YtrixCLI(json_output=as_json).gcp_clone("source", "copy")
     assert [c.args[0] for c in gcloud.call_args_list[5::2]] == [
         ["gcloud", "projects", "create", "source-copy", "--folder", "456"],
         ["gcloud", "projects", "update", "source-copy", "--update-labels=env=dev"],
@@ -236,10 +258,19 @@ def test_clone_copies_only_enabled_services_and_custom_accounts(gcloud, capsys):
         ],
     ]
     output = capsys.readouterr().out
-    assert "Clone complete: source-copy" in output and "Create OAuth credentials" in output
+    if as_json:
+        assert json.loads(output) == result
+        assert result["success"] and result["project_created"]
+        assert result["billing_linked"] and result["labels_copied"] == 1
+        assert result["enabled_services"] == ["youtube.googleapis.com"]
+        assert result["created_service_accounts"] == ["worker"]
+        assert result["failed"] == []
+    else:
+        assert "Clone complete: source-copy" in output and "Create OAuth credentials" in output
 
 
-def test_clone_resource_failures_are_independent(gcloud, capsys):
+@pytest.mark.parametrize("as_json", [False, True])
+def test_clone_resource_failures_are_independent(gcloud, capsys, as_json):
     gcloud.side_effect = [
         *AUTH,
         reply("source"),
@@ -253,11 +284,17 @@ def test_clone_resource_failures_are_independent(gcloud, capsys):
         DENIED,
         DENIED,
     ]
-    YtrixCLI().gcp_clone("source", "copy")
+    result = YtrixCLI(json_output=as_json).gcp_clone("source", "copy")
     assert gcloud.call_args_list[5].args[0][-2:] == ["--organization", "123"]
     output = capsys.readouterr().out
-    for action in ("copy labels", "configure billing", "enable services", "clone SAs"):
-        assert f"Could not {action}" in output
+    if as_json:
+        assert json.loads(output) == result
+        assert not result["success"] and result["project_created"]
+        assert not result["billing_linked"] and result["labels_copied"] == 0
+        assert result["failed"] == ["labels", "billing", "services", "service_accounts"]
+    else:
+        for action in ("copy labels", "configure billing", "enable services", "clone SAs"):
+            assert f"Could not {action}" in output
 
 
 def test_clone_skips_optional_resources_and_missing_billing_id(gcloud, capsys):
@@ -280,11 +317,15 @@ def test_clone_skips_optional_resources_and_missing_billing_id(gcloud, capsys):
     ]
     assert json.loads(capsys.readouterr().out) == result
     assert result["new_project"] == "source-copy"
+    assert not result["success"] and result["failed"] == ["billing"]
 
 
 def test_empty_labels_do_not_update_project(gcloud):
-    gcptrix.set_project_labels("source", {})
-    gcloud.assert_not_called()
+    gcloud.return_value = reply()
+    labels = gcptrix.get_project_labels("source")
+    assert labels == {}
+    gcptrix.set_project_labels("source", labels)
+    gcloud.assert_called_once()
 
 
 def test_clone_unavailable_labels(gcloud, capsys):
@@ -301,7 +342,7 @@ def test_clone_unavailable_labels(gcloud, capsys):
     ]
     YtrixCLI().gcp_clone("source", "copy")
     assert not any("update" in c.args[0] for c in gcloud.call_args_list)
-    assert "Clone complete: source-copy" in capsys.readouterr().out
+    assert "Could not copy labels" in capsys.readouterr().out
 
 
 @pytest.mark.parametrize("as_json", [False, True])
@@ -324,7 +365,15 @@ def test_init(gcloud, capsys, as_json):
         assert (
             json.loads(output)
             == result
-            == {"success": True, "project_id": "target", "billing_linked": True, "dry_run": False}
+            == {
+                "success": True,
+                "project_id": "target",
+                "project_created": True,
+                "billing_linked": True,
+                "youtube_enabled": True,
+                "failed": [],
+                "dry_run": False,
+            }
         )
     else:
         assert "Project created: target" in output and "ytrix gcp_guide target" in output
@@ -349,6 +398,14 @@ def test_init_warns_on_failed_setup(gcloud, capsys):
     assert "Could not link billing" in output and "Could not enable YouTube API" in output
 
 
+def test_init_json_reports_failed_youtube_api(gcloud, capsys):
+    gcloud.side_effect = [*AUTH, reply([]), reply(), DENIED]
+    result = YtrixCLI(json_output=True).gcp_init("target")
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["project_created"]
+    assert not result["youtube_enabled"] and result["failed"] == ["service:youtube.googleapis.com"]
+
+
 def test_guide_matches_json(capsys):
     cli = YtrixCLI()
     capsys.readouterr()
@@ -362,7 +419,7 @@ def test_guide_matches_json(capsys):
         assert result[key] in guide and result[key].endswith("project=target")
 
 
-def test_clone_continues_after_individual_resource_failures(gcloud):
+def test_clone_continues_after_individual_resource_failures(gcloud, capsys):
     services = [*SERVICES, {"state": "ENABLED", "config": {"name": "storage.googleapis.com"}}]
     accounts = [*ACCOUNTS, {"email": "second@source.iam.gserviceaccount.com"}]
     gcloud.side_effect = [
@@ -380,7 +437,12 @@ def test_clone_continues_after_individual_resource_failures(gcloud):
         DENIED,
         reply(),
     ]
-    YtrixCLI().gcp_clone("source", "copy")
+    result = YtrixCLI(json_output=True).gcp_clone("source", "copy")
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["project_created"]
+    assert result["enabled_services"] == ["storage.googleapis.com"]
+    assert result["created_service_accounts"] == ["second"]
+    assert result["failed"] == ["service:youtube.googleapis.com", "service_account:worker"]
     commands = [c.args[0] for c in gcloud.call_args_list]
     assert [cmd[3] for cmd in commands if cmd[1:3] == ["services", "enable"]] == [
         "youtube.googleapis.com",
@@ -424,4 +486,6 @@ def test_clone_reports_what_really_succeeded(gcloud, capsys):
 def test_init_json_reports_failed_billing_link(gcloud, capsys):
     gcloud.side_effect = [*AUTH, reply([]), reply(), DENIED, reply()]
     YtrixCLI(json_output=True).gcp_init("target", billing_account="099")
-    assert json.loads(capsys.readouterr().out)["billing_linked"] is False
+    result = json.loads(capsys.readouterr().out)
+    assert not result["billing_linked"] and result["youtube_enabled"]
+    assert not result["success"] and result["failed"] == ["billing"]

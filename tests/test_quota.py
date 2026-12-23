@@ -1,6 +1,11 @@
 """Tests for ytrix.quota module."""
 # this_file: tests/test_quota.py
 
+import json
+import subprocess
+import sys
+
+from ytrix import __version__
 from ytrix.quota import (
     DAILY_QUOTA_LIMIT,
     QUOTA_COSTS,
@@ -14,6 +19,14 @@ from ytrix.quota import (
     get_tracker,
     record_quota,
 )
+
+
+def test_version_without_system_timezone_data(monkeypatch) -> None:
+    monkeypatch.setenv("PYTHONTZPATH", "")
+    output = subprocess.check_output(
+        [sys.executable, "-m", "ytrix", "--json-output", "version"], text=True
+    )
+    assert json.loads(output) == {"version": __version__}
 
 
 class TestQuotaCosts:

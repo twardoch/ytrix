@@ -12,9 +12,9 @@ from ytrix.models import Playlist
 class MatchType(StrEnum):
     """Type of match between source and target playlist."""
 
-    EXACT = "exact"  # 100% same videos - skip creation
-    PARTIAL = "partial"  # >75% same videos - update existing
-    NONE = "none"  # <75% match - create new
+    EXACT = "exact"  # All distinct source IDs present
+    PARTIAL = "partial"  # At or above the threshold, with missing IDs
+    NONE = "none"  # Below the threshold or empty source
 
 
 @dataclass

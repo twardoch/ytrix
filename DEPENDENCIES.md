@@ -11,6 +11,8 @@
 | google-auth              | >=2.23.0   | OAuth2 credentials    | Loads and refreshes cached tokens                        |
 | google-auth-httplib2     | >=0.1.1    | Authorised transport  | Lets API calls go through an httplib2 proxy              |
 | httplib2                 | >=0.22.0   | HTTP transport        | Transport used by the Google client; proxy support       |
+| PySocks                  | >=1.7.1    | API proxy routing     | Required for httplib2 to use a configured proxy          |
+| tzdata                   | any        | Pacific quota reset   | Supplies timezone rules when the OS has no zone database |
 | yt-dlp                   | >=2024.1.0 | Metadata extraction   | No API quota usage, handles edge cases (private/deleted) |
 | pyyaml                   | >=6.0      | YAML parsing          | Standard, well-maintained, safe_load by default          |
 | pydantic                 | >=2.0.0    | Config validation     | Type-safe config loading, clear error messages           |

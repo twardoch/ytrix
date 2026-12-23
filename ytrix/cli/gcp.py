@@ -14,17 +14,25 @@ class GcpCLI(BaseCLI):
         if not self._json:
             console.print(message)
 
+    def _gcp_failure(
+        self, step: str, message: str, *, prefix: str = "", hint: str = ""
+    ) -> dict[str, Any] | None:
+        if self._json:
+            return self._output({"success": False, "error": message, "failed": [step]})
+        return self._fail(message, prefix=prefix, hint=hint)
+
     def _gcloud_account(self, *, login_hint: bool = True) -> str | dict[str, Any] | None:
         """Return the active account or the command failure to return to Fire."""
         if not gcptrix.check_gcloud_installed():
-            return self._fail(
-                "gcloud CLI not found. Install from https://cloud.google.com/sdk/docs/install"
+            return self._gcp_failure(
+                "gcloud",
+                "gcloud CLI not found. Install from https://cloud.google.com/sdk/docs/install",
             )
         try:
             return str(gcptrix.check_authentication()["account"])
         except gcptrix.AuthenticationError as e:
             hint = "Run 'gcloud auth login' to authenticate" if login_hint else ""
-            return self._fail(str(e), hint=hint)
+            return self._gcp_failure("authentication", str(e), hint=hint)
 
     def gcp_clone(
         self,
@@ -67,18 +75,21 @@ class GcpCLI(BaseCLI):
 
         # Check source project access
         if not gcptrix.check_project_permissions(source_project, dry_run):
-            return self._fail(f"Cannot access project: {source_project}")
+            return self._gcp_failure("source_access", f"Cannot access project: {source_project}")
 
         # Check if target exists
-        if gcptrix.project_exists(new_project_id, dry_run):
-            return self._fail(f"Project already exists: {new_project_id}")
+        try:
+            if gcptrix.project_exists(new_project_id, dry_run):
+                raise gcptrix.GcloudError(f"Project already exists: {new_project_id}")
+        except gcptrix.GcloudError as e:
+            return self._gcp_failure("check_target", str(e))
 
         # Get source project info
         try:
             project_info = gcptrix.get_project_info(source_project, dry_run)
             parent = project_info.get("parent")
         except gcptrix.GcloudError as e:
-            return self._fail(str(e), prefix="Failed to get project info: ")
+            return self._gcp_failure("source_info", str(e), prefix="Failed to get project info: ")
 
         # Create project
         try:
@@ -86,23 +97,28 @@ class GcpCLI(BaseCLI):
             if not dry_run:
                 self._gcp_message(f"[green]Created project: {new_project_id}[/green]")
         except gcptrix.GcloudError as e:
-            return self._fail(str(e), prefix="Failed to create project: ")
+            return self._gcp_failure("create_project", str(e), prefix="Failed to create project: ")
 
-        self._copy_resources(
+        resources = self._copy_resources(
             source_project, new_project_id, dry_run, skip_labels, skip_service_accounts
         )
 
         if self._json:
             return self._output(
                 {
-                    "success": True,
+                    "success": not resources["failed"],
+                    "project_created": not dry_run,
+                    **resources,
                     "source_project": source_project,
                     "new_project": new_project_id,
                     "dry_run": dry_run,
                 }
             )
 
-        console.print(f"\n[green]Clone complete: {new_project_id}[/green]")
+        if resources["failed"]:
+            console.print(f"\n[yellow]Clone incomplete: {new_project_id}[/yellow]")
+        else:
+            console.print(f"\n[green]Clone complete: {new_project_id}[/green]")
         console.print(
             f"Console: https://console.cloud.google.com/home/dashboard?project={new_project_id}"
         )
@@ -122,16 +138,24 @@ class GcpCLI(BaseCLI):
         dry_run: bool,
         skip_labels: bool,
         skip_service_accounts: bool,
-    ) -> None:
+    ) -> dict[str, Any]:
         """Copy independent resources even if another step fails."""
+        failed: list[str] = []
+        labels_copied = 0
+        billing_linked = False
+        enabled: list[str] = []
+        created: list[str] = []
+
         # Copy labels
         if not skip_labels:
             try:
                 labels = gcptrix.get_project_labels(source_project, dry_run)
                 if labels:
                     gcptrix.set_project_labels(new_project_id, labels, dry_run)
+                    labels_copied = len(labels)
                     self._gcp_message(f"  Copied {len(labels)} labels")
             except gcptrix.GcloudError as e:
+                failed.append("labels")
                 self._gcp_message(f"[yellow]Warning: Could not copy labels: {e}[/yellow]")
 
         # Configure billing
@@ -139,10 +163,13 @@ class GcpCLI(BaseCLI):
             billing_info = gcptrix.get_billing_info(source_project, dry_run)
             if billing_info.get("billingEnabled"):
                 billing_account = billing_info.get("billingAccountName", "").split("/")[-1]
-                if billing_account:
-                    gcptrix.link_billing(new_project_id, billing_account, dry_run)
-                    self._gcp_message(f"  Linked billing account: {billing_account}")
+                if not billing_account:
+                    raise gcptrix.GcloudError("Missing billing account ID")
+                gcptrix.link_billing(new_project_id, billing_account, dry_run)
+                billing_linked = True
+                self._gcp_message(f"  Linked billing account: {billing_account}")
         except gcptrix.GcloudError as e:
+            failed.append("billing")
             self._gcp_message(f"[yellow]Warning: Could not configure billing: {e}[/yellow]")
 
         # Enable services
@@ -150,15 +177,16 @@ class GcpCLI(BaseCLI):
             services = gcptrix.get_enabled_services(source_project, dry_run)
             if services and not dry_run:
                 self._gcp_message(f"  Enabling {len(services)} services...")
-                enabled = 0
                 for svc in services:
                     try:
                         gcptrix.enable_service(new_project_id, svc, dry_run)
-                        enabled += 1
+                        enabled.append(svc)
                     except gcptrix.GcloudError as e:
+                        failed.append(f"service:{svc}")
                         self._gcp_message(f"[yellow]Warning: Could not enable {svc}: {e}[/yellow]")
-                self._gcp_message(f"  Enabled {enabled} of {len(services)} services")
+                self._gcp_message(f"  Enabled {len(enabled)} of {len(services)} services")
         except gcptrix.GcloudError as e:
+            failed.append("services")
             self._gcp_message(f"[yellow]Warning: Could not enable services: {e}[/yellow]")
 
         # Clone service accounts
@@ -166,7 +194,6 @@ class GcpCLI(BaseCLI):
             try:
                 custom_sas = gcptrix.get_custom_service_accounts(source_project, dry_run)
                 if custom_sas and not dry_run:
-                    created = 0
                     for sa in custom_sas:
                         email = sa.get("email", "")
                         account_id = email.split("@")[0]
@@ -175,14 +202,26 @@ class GcpCLI(BaseCLI):
                             gcptrix.create_service_account(
                                 new_project_id, account_id, display_name, dry_run
                             )
-                            created += 1
+                            created.append(account_id)
                         except gcptrix.GcloudError as e:
+                            failed.append(f"service_account:{account_id}")
                             self._gcp_message(
                                 f"[yellow]Warning: Could not create {account_id}: {e}[/yellow]"
                             )
-                    self._gcp_message(f"  Created {created} of {len(custom_sas)} service accounts")
+                    self._gcp_message(
+                        f"  Created {len(created)} of {len(custom_sas)} service accounts"
+                    )
             except gcptrix.GcloudError as e:
+                failed.append("service_accounts")
                 self._gcp_message(f"[yellow]Warning: Could not clone SAs: {e}[/yellow]")
+
+        return {
+            "labels_copied": labels_copied,
+            "billing_linked": billing_linked,
+            "enabled_services": enabled,
+            "created_service_accounts": created,
+            "failed": failed,
+        }
 
     def gcp_inventory(self, project_id: str) -> dict[str, Any] | None:
         """Show inventory of resources in a GCP project.
@@ -204,7 +243,7 @@ class GcpCLI(BaseCLI):
 
         # Check project access
         if not gcptrix.check_project_permissions(project_id):
-            return self._fail(f"Cannot access project: {project_id}")
+            return self._gcp_failure("source_access", f"Cannot access project: {project_id}")
 
         inventory = self._inventory(project_id)
         if self._json:
@@ -326,8 +365,11 @@ class GcpCLI(BaseCLI):
         self._gcp_message(f"[blue]Authenticated as: {account}[/blue]")
 
         # Check if project already exists
-        if gcptrix.project_exists(project_id, dry_run):
-            return self._fail(f"Project already exists: {project_id}")
+        try:
+            if gcptrix.project_exists(project_id, dry_run):
+                raise gcptrix.GcloudError(f"Project already exists: {project_id}")
+        except gcptrix.GcloudError as e:
+            return self._gcp_failure("check_target", str(e))
 
         self._gcp_message(f"[bold]Creating GCP project: {project_id}[/bold]")
         if dry_run:
@@ -339,9 +381,10 @@ class GcpCLI(BaseCLI):
             if not dry_run:
                 self._gcp_message(f"[green]Created project: {project_id}[/green]")
         except gcptrix.GcloudError as e:
-            return self._fail(str(e), prefix="Failed to create project: ")
+            return self._gcp_failure("create_project", str(e), prefix="Failed to create project: ")
 
         # Link billing if provided
+        failed: list[str] = []
         billing_linked = False
         if billing_account:
             try:
@@ -350,23 +393,30 @@ class GcpCLI(BaseCLI):
                 if not dry_run:
                     self._gcp_message(f"  Linked billing account: {billing_account}")
             except gcptrix.GcloudError as e:
+                failed.append("billing")
                 self._gcp_message(f"[yellow]Warning: Could not link billing: {e}[/yellow]")
 
         # Enable YouTube API
+        youtube_enabled = False
         try:
             gcptrix.enable_service(project_id, "youtube.googleapis.com", dry_run)
             if not dry_run:
+                youtube_enabled = True
                 self._gcp_message("  [green]YouTube Data API v3 enabled[/green]")
         except gcptrix.GcloudError as e:
+            failed.append("service:youtube.googleapis.com")
             self._gcp_message(f"[yellow]Warning: Could not enable YouTube API: {e}[/yellow]")
 
         if self._json:
             return self._output(
                 {
-                    "success": True,
+                    "success": not failed,
                     "project_id": project_id,
+                    "project_created": not dry_run,
                     "dry_run": dry_run,
                     "billing_linked": billing_linked,
+                    "youtube_enabled": youtube_enabled,
+                    "failed": failed,
                 }
             )
 
