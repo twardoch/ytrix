@@ -138,16 +138,15 @@ class ProjectsCLI(BaseCLI):
 
         try:
             manager.select_project(name)
-
+            result = {"selected": name, "success": True}
+            if config.oauth and len(config.projects or ()) == 1:
+                result["warning"] = f"Commands still default to [oauth]. Use --project {name}."
             if self._json:
-                return self._output(
-                    {
-                        "selected": name,
-                        "success": True,
-                    }
-                )
+                return self._output(result)
 
             console.print(f"[green]Selected project '{name}'[/green]")
+            if "warning" in result:
+                console.print(result["warning"], style="yellow", markup=False)
 
         except ValueError as e:
             if self._json:

@@ -16,24 +16,18 @@ _VISIBILITY = ("private", "unlisted", "public")
 
 
 def _add_occurrence(client: Any, playlist_id: str, video_id: str, expected: int) -> None:
-    """Retry once only if a lost response left the requested occurrence missing."""
-    retried = False
-    while True:
-        try:
-            api.add_video_to_playlist(client, playlist_id, video_id)
-            return
-        except Exception as exc:
-            if api.classify_error(exc).category not in (
-                api.ErrorCategory.NETWORK_ERROR,
-                api.ErrorCategory.SERVER_ERROR,
-            ):
-                raise
-            items = api.get_playlist_items(client, playlist_id)
-            if sum(item.video_id == video_id for item in items) >= expected:
-                return
-            if retried:
-                raise
-            retried = True
+    """Check a lost response once. A missing occurrence may still commit later."""
+    try:
+        api.add_video_to_playlist(client, playlist_id, video_id)
+    except Exception as exc:
+        if api.classify_error(exc).category not in (
+            api.ErrorCategory.NETWORK_ERROR,
+            api.ErrorCategory.SERVER_ERROR,
+        ):
+            raise
+        items = api.get_playlist_items(client, playlist_id)
+        if sum(item.video_id == video_id for item in items) < expected:
+            raise
 
 
 def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> list[str]:
@@ -52,8 +46,10 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> li
     wanted = [v.id for v in new_pl.videos]
     additions = changes.get("videos_added", [])
     counts = Counter(wanted) - Counter(additions)
-    failed = []
+    failed: list[str] = []
     for vid_id in additions:
+        if vid_id in failed:
+            continue
         try:
             _add_occurrence(client, new_pl.id, vid_id, counts[vid_id] + 1)
             counts[vid_id] += 1
@@ -189,6 +185,7 @@ class YamlSyncCLI(BaseCLI):
                 result["applied"] = not failed
                 if failed:
                     result["videos_failed"] = failed
+                    result["error"] = "Additions failed or are uncertain. Check YouTube and rerun."
                     if "videos_removed" in changes:
                         result["removals_skipped"] = changes["videos_removed"]
                         if not self._json:
@@ -197,6 +194,7 @@ class YamlSyncCLI(BaseCLI):
                             )
                     if not self._json:
                         console.print(f"[yellow]Could not add: {', '.join(failed)}[/yellow]")
+                        console.print(result["error"])
                 results.append(result)
 
             except Exception as e:

@@ -7,6 +7,7 @@ prints the command to stderr (so JSON on stdout stays parseable) instead of runn
 # this_file: ytrix/gcptrix.py
 
 import json
+import re
 import shlex
 import shutil
 import subprocess
@@ -292,7 +293,7 @@ def get_custom_service_accounts(project_id: str, dry_run: bool = False) -> list[
         account
         for account in get_service_accounts(project_id, dry_run)
         if account["email"].endswith(".iam.gserviceaccount.com")
-        and not account["email"].startswith("firebase-adminsdk")
+        and not re.match(r"firebase-adminsdk-[a-z0-9]+@", account["email"])
         and not any(p in account["email"] for p in MANAGED_SERVICE_ACCOUNT_PATTERNS)
     ]
 

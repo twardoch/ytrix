@@ -42,16 +42,29 @@ def _boolean(value: str) -> bool:
     return value.lower() in ("true", "1")
 
 
-# Keep IDs such as 1e5 and project names such as None out of Fire's literal parser.
+def _optional_boolean(value: str) -> bool | None:
+    return None if value == "None" else _boolean(value)
+
+
+def _text(value: str) -> str | None:
+    return None if value == "None" else value
+
+
+# A selector named None must never fall back to the default account.
+_selectors = {"project", "quota_group", "name", "project_id", "source_project", "user", "url_or_id"}
 _commands = {name: fn for name, fn in getmembers(YtrixCLI, isfunction) if not name.startswith("_")}
-_parsers = {str: str, str | None: str, bool: _boolean, bool | None: _boolean}
+_parsers = {str: _text, str | None: _text, bool: _boolean, bool | None: _optional_boolean}
 _specs = {}
 for _name, _fn in {"": YtrixCLI, **_commands}.items():
     _spec = inspectutils.GetFullArgSpec(_fn)
     _spec.args = [k for k in _spec.args if k != "self"]
     _specs[_name] = _spec
     decorators.SetParseFns(
-        **{key: _parsers[t] for key, t in _spec.annotations.items() if t in _parsers}
+        **{
+            key: str if key in _selectors else _parsers[t]
+            for key, t in _spec.annotations.items()
+            if t in _parsers
+        }
     )(_fn)
 
 

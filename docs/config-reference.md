@@ -64,13 +64,15 @@ priority      = 0
 2. `--quota-group` selects an available project in the group.
 3. Without either flag, two or more named projects use the project manager. Otherwise `[oauth]` takes precedence. A lone named project is used when `[oauth]` is absent.
 
-With one named backup and `[oauth]`, legacy calls count towards session usage and leave the backup's quota untouched. A named project called `default` always uses `tokens/default.json` and may require a new sign-in.
+With one named backup and `[oauth]`, `projects_select backup` warns that unflagged calls still use `[oauth]`. Use `--project backup` to select the backup for a command. Legacy calls count towards session usage and leave the backup's quota untouched. A named project called `default` always uses `tokens/default.json` and may require a new sign-in.
 
 `projects_add` validates the complete file before replacing it with owner-only permissions (`0600`). Use `[[projects]]` tables. If the file contains an inline `projects = [...]` array, the command leaves it unchanged. Remove an empty array or convert its entries to tables before adding a project.
 
 ### Context Switching
 
-During batch copies, ytrix switches to another project in the same `quota_group` when:
+With `--project NAME`, a batch stops on quota or rate limits. Repeat `--project NAME` with `--resume` to continue on the same account.
+
+Without `--project`, a batch can switch to another project in the same `quota_group` when:
 
 - Daily quota is exhausted (HTTP 403 `quotaExceeded`)
 - YouTube rate limits the current project (HTTP 429)

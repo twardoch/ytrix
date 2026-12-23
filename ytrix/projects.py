@@ -18,10 +18,12 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
+from http.client import BadStatusLine, ResponseNotReady
 from pathlib import Path
 from typing import Any, TypedDict
 from zoneinfo import ZoneInfo
 
+import httplib2
 from google.oauth2.credentials import Credentials
 from googleapiclient.discovery import Resource
 
@@ -38,17 +40,40 @@ from ytrix.logging import logger
 from ytrix.quota import DAILY_QUOTA_LIMIT
 
 
+class _YouTubeHttp(httplib2.Http):
+    """Prevent httplib2 from replaying a write after losing its response."""
+
+    def _conn_request(self, conn: Any, request_uri: str, method: str, *args: Any) -> Any:
+        transport: Any = super()  # The httplib2 stubs omit _conn_request.
+        if method in self.safe_methods:
+            return transport._conn_request(conn, request_uri, method, *args)
+
+        getresponse = conn.getresponse
+
+        def read_response() -> Any:
+            try:
+                return getresponse()
+            except (BadStatusLine, ResponseNotReady) as exc:
+                # httplib2 retries these even with RETRIES=1, including RemoteDisconnected.
+                raise ConnectionError(str(exc)) from exc
+
+        conn.getresponse = read_response
+        try:
+            return transport._conn_request(conn, request_uri, method, *args)
+        finally:
+            conn.getresponse = getresponse
+
+
 def _create_proxied_http() -> Any:
     """Create an httplib2.Http object with proxy support if configured.
 
     Returns:
         httplib2.Http object, optionally configured with proxy.
     """
-    import httplib2
-
+    vars(httplib2)["RETRIES"] = 1
     settings = get_proxy_settings()
     if not settings:
-        return httplib2.Http(timeout=60)
+        return _YouTubeHttp(timeout=60)
 
     host, port, user, password = settings
     # Keep credentials out of URL parsing errors while respecting no_proxy.
@@ -59,7 +84,7 @@ def _create_proxied_http() -> Any:
         raise RuntimeError("Cannot use configured API proxy. Check PySocks and no_proxy settings.")
 
     logger.info("API proxy enabled: {}:{} (rotating IPs)", host, port)
-    http = httplib2.Http(proxy_info=proxy_info, timeout=60)
+    http = _YouTubeHttp(proxy_info=proxy_info, timeout=60)
     http.proxy_info.proxy_user = user
     http.proxy_info.proxy_pass = password
     return http

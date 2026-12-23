@@ -649,6 +649,26 @@ def test_failed_replacement_preserves_private_playlist(
     youtube.playlists().update.assert_not_called()
 
 
+def test_duplicate_playlist_blocks_all_writes(
+    youtube: MagicMock, tmp_path: Path, sample_playlist_data: dict, bad_request_error: Exception
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("""playlists:
+- {id: PL123abc, videos: [{id: B}]}
+- {id: PL123abc, privacy: public}
+""")
+    sample_playlist_data["status"]["privacyStatus"] = "private"
+    items = youtube.playlistItems()
+    items.list().execute.return_value = _items("A")
+    items.insert().execute.side_effect = bad_request_error
+    youtube.reset_mock()
+    with pytest.raises(ValueError, match="Duplicate playlist ID: PL123abc"):
+        YtrixCLI(throttle=0).yaml2mlists(str(path))
+    items.insert.assert_not_called()
+    items.delete.assert_not_called()
+    youtube.playlists().update.assert_not_called()
+
+
 @pytest.mark.parametrize("committed", [True, False])
 @pytest.mark.parametrize("timeout", [True, False])
 @pytest.mark.parametrize("additions", [1, 2])
@@ -681,15 +701,36 @@ def test_import_reconciles_ambiguous_additions(
     with patch("ytrix.api.time.sleep"):
         result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
     assert json.loads(capsys.readouterr().out) == result
-    assert result["playlists"][0]["applied"]
+    playlist = result["playlists"][0]
+    assert playlist["applied"] is committed
+    if not committed:
+        membership.append("A")  # The server commits after the reconciliation read.
+        assert playlist["videos_failed"] == ["A"]
+        assert "Check" in playlist["error"] and "rerun" in playlist["error"]
     assert membership == ["A"] * (1 + additions)
     assert items.list().execute.call_count == 2
-    assert execute.call_count == (additions if committed else additions + 1)
+    assert execute.call_count == additions
 
 
+def test_unconfirmed_occurrence_blocks_further_copies(youtube: MagicMock, tmp_path: Path) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, videos: [{id: A}, {id: A}, {id: A}]}]")
+    items = youtube.playlistItems()
+    items.list().execute.return_value = _items("A")
+    items.insert().execute.side_effect = TimeoutError()
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    assert result["playlists"][0]["videos_failed"] == ["A"]
+    assert items.insert().execute.call_count == 1
+
+
+@pytest.mark.parametrize("as_json", [False, True])
 @pytest.mark.parametrize("read_fails", [False, True])
-def test_import_stops_after_unconfirmed_retry(
-    youtube: MagicMock, tmp_path: Path, read_fails: bool
+def test_import_stops_after_unconfirmed_insert(
+    youtube: MagicMock,
+    tmp_path: Path,
+    read_fails: bool,
+    as_json: bool,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
     path = tmp_path / "edit.yaml"
     path.write_text("playlists: [{id: PL123abc, videos: [{id: A}]}]")
@@ -697,13 +738,18 @@ def test_import_stops_after_unconfirmed_retry(
     items.list().execute.side_effect = [
         _items("old"),
         TimeoutError() if read_fails else _items("old"),
-        _items("old"),
     ]
     items.insert().execute.side_effect = TimeoutError()
     with patch("ytrix.api.time.sleep"):
-        result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
-    assert result["playlists"][0]["videos_failed"] == ["A"]
-    assert items.insert().execute.call_count == (1 if read_fails else 2)
+        YtrixCLI(json_output=as_json, throttle=0).yaml2mlist(str(path))
+    assert items.insert().execute.call_count == 1
+    assert items.list().execute.call_count == 2
+    output = capsys.readouterr().out
+    if as_json:
+        assert json.loads(output)["playlists"][0]["videos_failed"] == ["A"]
+    else:
+        assert "Could not add: A" in output
+    assert "Check" in output and "rerun" in output
     items.delete.assert_not_called()
 
 

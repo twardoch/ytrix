@@ -4,13 +4,15 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 ## Error Categories
 
+With `--project NAME`, both quota and rate limits stop the batch and preserve the journal. Repeat `--project NAME` when resuming.
+
 ### RATE_LIMITED (429)
 
 **What it means**: YouTube is limiting request frequency.
 
 **What ytrix does**:
 
-- Batch copies switch immediately to an available project in the same group. They avoid the limited project for 60 seconds.
+- Without `--project`, batch copies switch immediately to an available project in the same group. They avoid the limited project for 60 seconds.
 - If there is no available project or the switch budget is spent, the batch stops with its journal intact.
 
 **What you can do**:
@@ -26,7 +28,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 **What ytrix does**:
 
 - Stops retrying (quota resets at midnight PT)
-- Switches to another project in the same quota group if available
+- Without `--project`, switches to another project in the same quota group if available
 - Records progress in journal for resume
 
 **What you can do**:
@@ -42,7 +44,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Batch inserts skip a missing video only for `videoNotFound`. A missing playlist or an unexplained 404 stops that playlist and keeps its task for `--resume`.
+- Batch inserts skip a missing video only for `videoNotFound`. A failed insert with any other 404 keeps the task for `--resume`. If reading the saved target returns 404, check the account before [creating a replacement](#batch-operation-failed-mid-way).
 
 **What you can do**:
 
@@ -128,12 +130,12 @@ ytrix journal_status
 ytrix plists2mlists playlists.txt --resume
 ```
 
-Resume reads failed and in-progress tasks from the journal, including sources that failed on the first read. It finishes any interrupted matching before copying. The journal clears automatically only after every playlist completes or is skipped.
+Resume reads failed and in-progress tasks from the journal, including sources that failed on the first read. If a source fails again, the journal records the latest error. Resume finishes any interrupted matching before copying. The journal clears automatically only after every playlist completes or is skipped.
 
 If creation was interrupted before the target ID was saved, resume lists exact title matches on the signed-in channel and stops that task. **No match does not prove that creation failed.** Check the original account for renamed or private playlists. A matching title alone cannot identify a copy.
 
-- To create a new copy, first check every uncertain task and resolve any stray copies. Run `ytrix plists2mlists playlists.txt --resume --retry-uncertain`. This authorizes a new creation for each uncertain task, even if a matching title is visible.
-- To keep a copy and drop that source, account for all unfinished work before starting a fresh batch. A fresh batch replaces the journal. If the sole source is resolved and no work remains, run `ytrix journal_status --clear`. An empty input file cannot start a batch or clear the journal.
+- To create a new copy, first check every uncertain task and resolve any stray copies. Run `ytrix plists2mlists playlists.txt --resume --retry-uncertain`. This authorizes a new creation for each uncertain task, even if a matching title is visible. It also replaces each saved target that returns 404 with a new full copy. Check that you are signed in to the right account first.
+- To keep a copy and drop that source, account for all unfinished work before starting a fresh batch. A fresh batch replaces an unfinished journal as soon as at least one source loads. If all sources fail, the command reports the error and preserves the unfinished journal. If the sole source is resolved and no work remains, run `ytrix journal_status --clear`. An empty input file cannot start a batch or clear the journal.
 
 A quota accounting warning means the local usage total may be low. A journal write error stops the batch. Correct the disk problem before resuming. If the journal is corrupt, both fresh and resumed copies refuse to replace it. Inspect the reported path and restore a valid file, or use `journal_status --clear` only if you intend to discard recovery data.
 
@@ -167,7 +169,7 @@ quota_group = "batch-work"
 priority = 1
 ```
 
-ytrix automatically rotates between them when quota is exhausted.
+Without `--project`, ytrix rotates between them when quota is exhausted.
 
 ### Rate limits despite retries
 

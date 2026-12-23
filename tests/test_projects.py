@@ -3,11 +3,13 @@
 
 import json
 from collections.abc import Generator
+from http.client import RemoteDisconnected, ResponseNotReady
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
 
+from ytrix import api
 from ytrix.config import Config, OAuthConfig, ProjectConfig
 from ytrix.projects import (
     ProjectManager,
@@ -24,6 +26,42 @@ def reset_manager_between_tests() -> Generator[None, None, None]:
     reset_project_manager()
     yield
     reset_project_manager()
+
+
+@pytest.mark.parametrize("error", [RemoteDisconnected(), ResponseNotReady()])
+def test_insert_sends_one_post_after_disconnect(error: Exception) -> None:
+    import httplib2
+    from googleapiclient.discovery import build
+
+    with patch.object(httplib2, "RETRIES", 2):
+        http = _create_proxied_http()
+        client = build("youtube", "v3", http=http, static_discovery=True)
+        conn = MagicMock()
+        conn.getresponse.side_effect = error
+        http.connections["https:youtube.googleapis.com"] = conn
+        with pytest.raises(ConnectionError):
+            api.add_video_to_playlist(client, "PL123", "A")
+        assert [call.args[0] for call in conn.request.call_args_list] == ["POST"]
+        assert httplib2.RETRIES == 1
+
+        conn.getresponse.side_effect = None
+        conn.getresponse.return_value.read.return_value = b'{"id":"item-B"}'
+        assert api.add_video_to_playlist(client, "PL123", "B") == "item-B"
+        assert conn.request.call_count == 2
+
+
+def test_playlist_read_reconnects_after_disconnect() -> None:
+    from googleapiclient.discovery import build
+
+    http = _create_proxied_http()
+    client = build("youtube", "v3", http=http, static_discovery=True)
+    conn = MagicMock()
+    response = MagicMock()
+    response.read.return_value = b'{"items":[]}'
+    conn.getresponse.side_effect = [RemoteDisconnected(), response]
+    http.connections["https:youtube.googleapis.com"] = conn
+    assert api.get_playlist_items(client, "PL123") == []
+    assert [call.args[0] for call in conn.request.call_args_list] == ["GET", "GET"]
 
 
 class TestApiProxy:

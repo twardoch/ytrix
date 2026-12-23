@@ -498,9 +498,10 @@ def test_clone_filters_firebase_prefix_only_on_account_id(
     gcloud: MagicMock, capsys: pytest.CaptureFixture[str]
 ) -> None:
     source = "my-firebase-adminsdk"
+    custom = ["worker", "my-firebase-adminsdk", "firebase-adminsdkbackup", "firebase-adminsdk"]
     accounts = [
         {"email": f"{name}@{source}.iam.gserviceaccount.com"}
-        for name in ("worker", "my-firebase-adminsdk", "firebase-adminsdk-abcd")
+        for name in [*custom, "firebase-adminsdk-abcd"]
     ]
     gcloud.side_effect = [
         *CLONE_CREATED,
@@ -508,13 +509,12 @@ def test_clone_filters_firebase_prefix_only_on_account_id(
         reply({}),
         reply([]),
         reply(accounts),
-        reply(),
-        reply(),
+        *(reply() for _ in custom),
     ]
     result = YtrixCLI(json_output=True).gcp_clone(source, "copy")
     assert json.loads(capsys.readouterr().out) == result
     assert result["success"]
-    assert result["created_service_accounts"] == ["worker", "my-firebase-adminsdk"]
+    assert result["created_service_accounts"] == custom
 
 
 @pytest.mark.parametrize(

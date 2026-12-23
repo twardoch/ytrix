@@ -5,6 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any
 
+from googleapiclient.errors import HttpError
 from rich.progress import Progress
 
 from ytrix import api, extractor
@@ -21,6 +22,7 @@ from ytrix.journal import (
     get_journal_summary,
     get_pending_tasks,
     load_journal,
+    save_journal,
     update_task,
 )
 from ytrix.logging import logger
@@ -166,7 +168,8 @@ class BatchCLI(BaseCLI):
             file_path: Text file with playlist URLs/IDs (one per line)
             dry_run: Preview operations without making changes
             resume: Continue from previous journal (for quota limit recovery)
-            retry_uncertain: Retry uncertain creations after checking the original account
+            retry_uncertain: Create new copies for uncertain creations or missing targets
+                after checking the original account
 
         Example:
             ytrix plists2mlists playlists.txt --dry-run
@@ -264,7 +267,7 @@ class BatchCLI(BaseCLI):
                     input_errors.append(f"{line}: {error}")
             if not ids:
                 raise InvalidPlaylistError("\n".join(input_errors))
-            journal = create_journal(list(ids.items()), preview=dry_run)
+            journal = create_journal(list(ids.items()), preview=True)
 
         sources: list[Playlist] = []
         unmatched: list[Playlist] = []
@@ -275,8 +278,10 @@ class BatchCLI(BaseCLI):
             except Exception as error:
                 if not self._json:
                     console.print(f"Failed to extract {pid}: {error}", style="red", markup=False)
-                if fresh:
-                    update_task(journal, pid, status=TaskStatus.FAILED, error=str(error))
+                task.error_category = None
+                update_task(
+                    journal, pid, status=TaskStatus.FAILED if fresh else None, error=str(error)
+                )
                 continue
             sources.append(source)
             if self._should_print:
@@ -290,6 +295,13 @@ class BatchCLI(BaseCLI):
                 task.source_title = source.title
                 task.error = None
                 unmatched.append(source)
+
+        if fresh and not dry_run:
+            previous = load_journal()
+            if not sources and previous and get_pending_tasks(previous):
+                raise ValueError("No sources extracted. The unfinished journal was preserved.")
+            journal.preview = False
+            save_journal(journal)
 
         if unmatched:
             if self._should_print:
@@ -380,7 +392,7 @@ class BatchCLI(BaseCLI):
         for task in pending_tasks:
             source = source_by_id[task.source_playlist_id]
 
-            switches_left = len(config.get_project_names())
+            switches_left = 0 if self._project is not None else len(config.get_project_names())
             while True:
                 error = self._copy_batch_playlist(journal, source, task, retry_uncertain)
                 if error is None:
@@ -451,6 +463,29 @@ class BatchCLI(BaseCLI):
         target_id = task.match_playlist_id if partial else task.target_playlist_id
         existing: Counter[str] = Counter()
         task.error = task.error_category = None
+        if target_id is not None:
+            try:
+                videos = api.get_playlist_videos(self._batch_client, target_id)
+            except HttpError as http_error:
+                failure: Exception = http_error
+                if http_error.status_code != 404:
+                    return failure
+                if retry_uncertain is not True:
+                    http_error.reason = (
+                        f"Target playlist {target_id} not found. Check the original account, "
+                        "then use --resume --retry-uncertain to create a new copy."
+                    )
+                    return failure
+                target_id = task.target_playlist_id = task.match_playlist_id = None
+                task.match_type = "none"
+                partial = False
+                task.videos_added = 0
+                task.skipped_video_ids.clear()
+            except Exception as error:
+                return error
+            else:
+                existing.update(v.id for v in videos)
+
         if target_id is None:
             if retry_uncertain is not True and (
                 task.create_started or task.status == TaskStatus.IN_PROGRESS
@@ -481,12 +516,6 @@ class BatchCLI(BaseCLI):
                 task.create_started = status is None or status >= 500
                 return error
             task.create_started = False
-        else:
-            try:
-                videos = api.get_playlist_videos(self._batch_client, target_id)
-            except Exception as error:
-                return error
-            existing.update(v.id for v in videos)
 
         update_task(journal, source.id, status=TaskStatus.IN_PROGRESS, target_playlist_id=target_id)
         skipped = set(task.skipped_video_ids)

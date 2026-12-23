@@ -33,8 +33,10 @@ def test_publish_tags_only_clean_tested_upstream(tmp_path: Path) -> None:
             tmp_path / "uvx",
             """
             [[ "$*" == "gitnextver@1.0.6 . --commit=False --pull=False --push=False" ]] || exit 3
-            git tag v1.0.8 "${TARGET:-HEAD}"
-            echo v1.0.8
+            tag=v1.0.8
+            if git tag --list v1.0.8 | grep -q .; then tag=v1.0.9; fi
+            git tag "$tag" "${TARGET:-HEAD}"
+            echo "$tag"
         """,
         ),
         (tmp_path / "uv", '[[ "$1" == build ]] && exit 42'),
@@ -70,3 +72,6 @@ def test_publish_tags_only_clean_tested_upstream(tmp_path: Path) -> None:
     del env["TARGET"]
     assert publish() == 42  # Reached the build.
     assert git("rev-parse", "v1.0.8") == (tmp_path / "tested").read_text().strip()
+    git("tag", "v2.0.0-rc1")
+    assert publish() == 42
+    assert git("tag", "--list", "v1.*") == "v1.0.8"

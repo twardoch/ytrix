@@ -127,6 +127,27 @@ def test_batch_stops_when_every_project_is_exhausted(youtube, isolated_home, cap
     assert json.loads(capsys.readouterr().out)["summary"]["failed"] == 1
 
 
+@pytest.mark.parametrize("error", [(403, "quotaExceeded"), (429, "rateLimitExceeded")])
+def test_explicit_project_stops_batch_without_rotation(
+    youtube: FakeYouTube, isolated_home: Path, error: tuple[int, str]
+) -> None:
+    path = write_config(isolated_home, 2)
+    Path(path).write_text("PLsource\nPLother")
+    cli = YtrixCLI(json_output=True, project="p1")
+    with (
+        patch(
+            "ytrix.extractor.extract_playlist", side_effect=[SOURCE, Playlist("PLother", "Other")]
+        ),
+        patch(
+            "ytrix.api.create_playlist_raw", side_effect=[make_http_error(*error), "PLwrong"]
+        ) as create,
+    ):
+        cli.plists2mlists(path)
+    assert [call.args[0] for call in create.call_args_list] == ["p1"]
+    assert not youtube.calls
+    assert [t.status for t in journal.load_journal().tasks] == ["failed", "pending"]
+
+
 def test_resume_after_the_process_was_killed(youtube, isolated_home):
     path = write_config(isolated_home, 1)
     youtube.errors[3] = KeyboardInterrupt()
@@ -176,6 +197,82 @@ def test_dry_run_keeps_the_journal_of_an_interrupted_batch(
     assert youtube.playlists == ALL_VIDEOS
 
 
+def test_failed_fresh_batch_keeps_unfinished_journal(
+    youtube: FakeYouTube, isolated_home: Path
+) -> None:
+    path = write_config(isolated_home, 1)
+    batch = journal.create_journal([("PLold", "Old")])
+    journal.update_task(batch, "PLold", target_playlist_id="PLrecover")
+    before = journal.get_journal_path().read_bytes()
+    with (
+        patch("ytrix.extractor.extract_playlist", side_effect=TimeoutError("timeout")),
+        pytest.raises(ValueError, match="unfinished journal"),
+    ):
+        YtrixCLI(json_output=True).plists2mlists(path)
+    assert journal.get_journal_path().read_bytes() == before
+    assert not youtube.calls
+
+
+def test_resumed_extraction_failure_records_latest_error(
+    youtube: FakeYouTube, isolated_home: Path
+) -> None:
+    path = write_config(isolated_home, 1)
+    cli = YtrixCLI(json_output=True)
+    with patch(
+        "ytrix.extractor.extract_playlist", side_effect=[TimeoutError("first"), OSError("next")]
+    ):
+        cli.plists2mlists(path)
+        result = cli.plists2mlists(path, resume=True)
+    assert result["tasks"][0]["error"] == "next"
+    assert journal.load_journal().tasks[0].error == "next"
+    assert not youtube.calls
+
+
+@pytest.mark.parametrize("partial", [True, False])
+def test_missing_target_requires_explicit_retry(
+    youtube: FakeYouTube, isolated_home: Path, partial: bool
+) -> None:
+    path = write_config(isolated_home, 1)
+    batch = journal.create_journal([("PLsource", "Source")])
+    journal.update_task(
+        batch,
+        "PLsource",
+        target_playlist_id="PLgone",
+        videos_added=2,
+        match_type="partial" if partial else "none",
+        match_playlist_id="PLgone" if partial else None,
+    )
+    cli = YtrixCLI(json_output=True)
+    with patch(
+        "ytrix.api.get_playlist_videos", side_effect=make_http_error(404, "playlistNotFound")
+    ):
+        result = cli.plists2mlists(path, resume=True)
+        assert not youtube.calls
+        assert journal.load_journal().tasks[0].target_playlist_id == "PLgone"
+        assert "--retry-uncertain" in result["tasks"][0]["error"]
+        assert result["tasks"][0]["error_category"] == "NOT_FOUND"
+        result = cli.plists2mlists(path, resume=True, retry_uncertain=True)
+    assert youtube.playlists == ALL_VIDEOS
+    task = result["tasks"][0]
+    assert task["target_playlist_id"] == "PLnew0"
+    assert task["match_playlist_id"] is None and task["match_type"] == "none"
+    assert task["videos_added"] == len(SOURCE.videos)
+    assert journal.load_journal() is None
+
+
+def test_target_read_timeout_never_replaces_playlist(
+    youtube: FakeYouTube, isolated_home: Path
+) -> None:
+    path = write_config(isolated_home, 1)
+    batch = journal.create_journal([("PLsource", "Source")])
+    journal.update_task(batch, "PLsource", target_playlist_id="PLexisting")
+    with patch("ytrix.api.get_playlist_videos", side_effect=TimeoutError("timeout")):
+        YtrixCLI(json_output=True).plists2mlists(path, resume=True, retry_uncertain=True)
+    assert not youtube.calls
+    task = journal.load_journal().tasks[0]
+    assert (task.target_playlist_id, task.error) == ("PLexisting", "timeout")
+
+
 def test_interrupted_source_unavailable_keeps_journal(
     youtube: FakeYouTube, isolated_home: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -184,7 +281,8 @@ def test_interrupted_source_unavailable_keeps_journal(
     journal.update_task(batch, "PLsource", status=journal.TaskStatus.IN_PROGRESS)
     with patch("ytrix.extractor.extract_playlist", side_effect=ValueError("gone")):
         YtrixCLI().plists2mlists(path, resume=True)
-    assert journal.load_journal() == batch
+    task = journal.load_journal().tasks[0]
+    assert (task.source_playlist_id, task.status, task.error) == ("PLsource", "in_progress", "gone")
     assert "1 in progress" in capsys.readouterr().out
     assert not youtube.calls
 

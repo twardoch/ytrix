@@ -295,7 +295,8 @@ def test_resume_unavailable_source_stays_pending(batch_api, isolated_home, capsy
     out = capsys.readouterr().out
     assert f"Resuming batch: {batch.batch_id}" in out
     assert "Batch incomplete: 1 pending" in out
-    assert journal.load_journal() == batch
+    task = journal.load_journal().tasks[0]
+    assert (task.source_playlist_id, task.status, task.error) == ("PLgone", "pending", "gone")
     batch_api[1].playlists().insert.assert_not_called()
 
 

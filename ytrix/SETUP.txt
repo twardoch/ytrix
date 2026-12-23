@@ -128,8 +128,9 @@ purpose violates Google ToS. Use quota_groups for legitimate separation only.
 5. Force a specific project:
     ytrix --project backup plist2mlist PLxxx
 
-Each project has 10,000 API units/day. ytrix tracks usage and
-automatically switches projects when one is exhausted.
+Each project has 10,000 API units/day. Without --project, batch copies
+can switch projects within a quota group. With --project backup, quota
+or rate limits stop the batch. Repeat --project backup with --resume.
 
 VERIFICATION NOTE
 -----------------

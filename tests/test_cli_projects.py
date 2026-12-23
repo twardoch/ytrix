@@ -223,6 +223,26 @@ def test_projects_select(config_file, capsys, as_json, name):
 
 
 @pytest.mark.parametrize("as_json", [True, False])
+def test_projects_select_warns_when_oauth_remains_default(
+    config_file: Path, capsys: pytest.CaptureFixture[str], as_json: bool
+) -> None:
+    config_file.write_text(
+        'channel_id = "UC"\n[oauth]\nclient_id = "legacy"\nclient_secret = "s"\n'
+        '[[projects]]\nname = "backup"\nclient_id = "backup"\nclient_secret = "s"\n'
+    )
+    result = YtrixCLI(json_output=as_json).projects_select("backup")
+    output = capsys.readouterr().out
+    if as_json:
+        assert json.loads(output) == result
+        assert result and result["success"]
+        output = result["warning"]
+    assert "[oauth]" in output and "--project backup" in output
+    with patch("ytrix.cli.base.api.get_youtube_client") as legacy:
+        YtrixCLI()._get_youtube_client(load_config())
+        legacy.assert_called_once()
+
+
+@pytest.mark.parametrize("as_json", [True, False])
 @pytest.mark.parametrize("name", ["p1", None])
 def test_projects_auth(config_file, capsys, as_json, name):
     creds = Credentials("access", refresh_token="refresh", client_id="id1", client_secret="secret")

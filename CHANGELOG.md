@@ -6,17 +6,17 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- YAML imports preserve omitted fields and reject non-list `videos` values before editing any playlist. Only `videos: []` empties a playlist.
-- Detailed YAML exports read current membership through the API and abort on a failed read. Imports check uncertain inserts before retrying, restrict visibility first and widen it only after successful edits. Failed additions prevent removals.
-- A single named project works on its own. If `[oauth]` is also present, it remains the default and its usage is kept separate.
+- YAML imports preserve omitted fields and reject duplicate playlist IDs or non-list `videos` values before editing any playlist. Only `videos: []` empties a playlist.
+- Detailed YAML exports read current membership through the API and abort on a failed read. Imports check uncertain inserts once and report unconfirmed video IDs without resending them. Visibility widens only after successful edits. Failed additions prevent removals.
+- A single named project works on its own. If `[oauth]` is also present, `projects_select` warns that it remains the default. Usage stays separate.
 - A failed quota save warns without repeating successful writes. Quota state and batch journals are replaced atomically. Corrupt journals block replacement.
-- Options work before the command and global short flags retain priority. Project names, groups, IDs, titles and paths keep their spelling. Stray separators and surplus arguments stop execution before writes.
+- Options work before the command and global short flags retain priority. Project names, groups and IDs keep their spelling. `--parallel=None` selects automatic mode and a positional `None` title keeps the source title. Stray separators and surplus arguments stop execution before writes.
 - `--json-output` prints exactly one JSON document to stdout. Results were printed twice, and `gcp_clone` and `projects_add` mixed in human-readable text.
 - `plists2mlists` copies each source once, resumes missing video occurrences, reports skipped IDs and keeps unfinished tasks. Dry runs preserve the journal.
-- Batch copies retain initial extraction and playlist access failures, report invalid lines and finish interrupted matching. Only explicit video rejections are skipped.
-- Copy commands avoid replaying uncertain writes. Batch resume lists matching titles and requires `--retry-uncertain` after you check the original account. Run `journal_status --clear` only when all work is resolved.
-- Batch retries use the new client, respect the switch limit and skip exhausted or cooling projects.
-- `gcp_clone` and `gcp_init` list failed steps and successful resources in JSON. Malformed responses count as failures. A project name containing `firebase-adminsdk` no longer hides custom service accounts.
+- Batch copies report invalid lines and retain extraction and playlist access failures. Only explicit video rejections are skipped. A fresh batch preserves unfinished work if every source fails to load. Resume records the latest extraction error and finishes interrupted matching.
+- The HTTP client no longer resends writes after a disconnect. If creation was interrupted, resume lists matching titles for you to check. Use `--retry-uncertain` to create a new copy after an uncertain creation or a 404 on the saved target.
+- `--project` pins the batch to one account and stops it on quota or rate limits. Automatic rotation skips exhausted or cooling projects.
+- `gcp_clone` and `gcp_init` list failed steps and successful resources in JSON. Malformed responses count as failures. Cloning keeps custom accounts such as `firebase-adminsdkbackup`.
 - Indented comments in playlist files are ignored, and parallel extraction reports every failed video.
 - `projects` and `quota_status --all-projects` show real usage. API calls were never counted per project; list calls and position updates were not counted at all.
 - `config` shows the active token path, hides nested and multiline credentials and proxy passwords, and withholds invalid TOML. Password aliases, proxy URL characters and invalid settings no longer expose credentials in output or parse errors.
@@ -26,7 +26,7 @@ All notable changes to this project will be documented in this file.
 - If the `WEBSHARE_*` variables are set, YouTube API calls now really go through that proxy, for legacy and named projects alike, and stop if it is unusable. They used to connect directly without saying so.
 - The CLI starts on systems without a timezone database.
 - `--no-dedup` and `--nodedup` request a new copy. Unknown flags stop commands before playlist changes. The guide now explains the inclusive 75% threshold and matches with extra target videos.
-- CI and publishing verify the installed wheel outside the checkout. Publishing requires a clean checkout matching upstream and verifies the release tag against the tested commit before building.
+- CI and publishing verify the installed wheel outside the checkout. Publishing requires a clean checkout matching upstream and reuses the tested commit’s release tag after a failed build.
 - `plist2mlist --dry-run` works without a config file.
 - `plist2info --video` recognises already downloaded videos whose titles contain dots.
 - Transcripts and `playlist.yaml` include the upload date.

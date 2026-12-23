@@ -61,7 +61,9 @@ priority = 0
 
 `--project` takes precedence over `--quota-group`. With neither flag, several named projects enable project selection. With just one named project, `[oauth]` remains the default if present. Otherwise ytrix uses the named project.
 
-**Context Switching**: During batch copies, ytrix switches to another project in the same `quota_group` when:
+`--project personal` pins a batch to that project. A quota or rate limit stops the batch with its journal intact. Repeat the flag when resuming with `ytrix --project personal plists2mlists playlists.txt --resume`.
+
+Without `--project`, a batch can switch to another project in the same `quota_group` when:
 
 - Daily quota is exhausted (403 quotaExceeded)
 - A batch command is rate limited (429)
@@ -96,7 +98,7 @@ A batch copy of 10 playlists with 100 videos each ≈ 50,500 units, so about fiv
 
 ### Error Recovery
 
-**Rate limits (429)**. Batch copies avoid rate-limited projects for 60 seconds. If no eligible project remains or the switch limit is reached, wait and run with `--resume`.
+**Rate limits (429)**. Automatic rotation avoids rate-limited projects for 60 seconds. If no eligible project remains or the switch limit is reached, wait and run with `--resume`.
 
 **Quota Exhaustion (403)**: Cannot retry until midnight PT. Use `--resume` to continue:
 
@@ -177,8 +179,8 @@ ytrix plists2mlists playlists.txt --resume    # Resume interrupted batch
 Features:
 
 - **Matching** uses the same rules as a single copy. An update adds each missing video ID once.
-- **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. Only explicit video rejections count as skips. Playlist and authorization errors keep the task for retry. Invalid input lines are reported separately.
-- **Interrupted creation**. Resume shows exact title matches and stops the uncertain task, even with no matches. Check the original account before using `--resume --retry-uncertain`. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
+- **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. A fresh batch replaces an unfinished journal only if at least one source loads. Only explicit video rejections count as skips. Playlist and authorization errors keep the task for retry. Invalid input lines are reported separately.
+- **Interrupted creation or missing target**. Resume shows title matches for uncertain creations and reports missing target IDs. Check the original account before using `--resume --retry-uncertain`. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
 
 ### Split playlist by channel or year
 
@@ -202,7 +204,7 @@ ytrix yaml2mlists my_playlists.yaml --dry-run  # Preview changes
 ytrix yaml2mlists my_playlists.yaml            # Apply changes
 ```
 
-Omitted fields stay unchanged. A `videos` list sets the exact order and number of copies. Only `videos: []` empties a playlist. A blank or non-list value stops the entire import before any writes. Failed additions prevent removals. After an uncertain insert, ytrix counts the copies on YouTube before retrying. It restricts visibility first and widens it only after membership edits succeed.
+Use each playlist ID only once per file. A duplicate stops the import before any writes. Omitted fields stay unchanged. A `videos` list sets the exact order and number of copies. Only `videos: []` empties a playlist. A blank or non-list value stops the entire import before any writes. Failed additions prevent removals. After an uncertain insert, ytrix checks YouTube once. If it cannot confirm the new copy, check the playlist before rerunning the import. It restricts visibility first and widens it only after membership edits succeed.
 
 Detailed and single-playlist exports read current membership from YouTube at one quota unit per page of up to 50 items per playlist. A failed read aborts the export. Preview edits before importing, since a saved list can become stale.
 

@@ -26,8 +26,12 @@ fi
 require_clean_checkout
 ./test.sh
 require_clean_checkout
-tag="$(uvx gitnextver@1.0.6 . --commit=False --pull=False --push=False)"
-if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ||
+release='^v[0-9]+\.[0-9]+\.[0-9]+$'
+tag="$(git tag --points-at "$tested" --sort=version:refname | sed -En "/$release/p" | tail -n 1)"
+if [[ -z "$tag" ]]; then
+  tag="$(uvx gitnextver@1.0.6 . --commit=False --pull=False --push=False)"
+fi
+if [[ ! "$tag" =~ $release ||
       "$(git rev-parse --verify "refs/tags/$tag^{commit}")" != "$tested" ||
       "$(git rev-parse HEAD)" != "$tested" ]]; then
   echo "Expected a release tag and HEAD at tested commit $tested" >&2

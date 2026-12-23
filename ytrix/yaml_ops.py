@@ -22,7 +22,11 @@ def yaml_to_playlists(yaml_content: str) -> list[Playlist]:
     data = yaml.safe_load(yaml_content)
     if not data or "playlists" not in data:
         raise ValueError("Invalid YAML: missing 'playlists' key")
-    return [Playlist.from_dict(p) for p in data["playlists"]]
+    playlists = [Playlist.from_dict(p) for p in data["playlists"]]
+    for playlist_id, count in Counter(p.id for p in playlists).items():
+        if count > 1:
+            raise ValueError(f"Duplicate playlist ID: {playlist_id}")
+    return playlists
 
 
 def save_yaml(path: Path | str, playlists: list[Playlist], include_videos: bool = True) -> None:
