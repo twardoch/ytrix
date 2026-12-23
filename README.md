@@ -35,7 +35,7 @@ client_secret = "your-client-secret"
 1. Create OAuth 2.0 credentials (Desktop app)
 1. Download and note client_id and client_secret
 
-The first API command opens a browser for OAuth authorization. The prompt goes to stderr. The `[oauth]` token lives in `~/.ytrix/token.json`. Named projects use `~/.ytrix/tokens/{name}.json`, including `default`. Changing the client ID requires a new sign-in.
+The first API command opens a browser for OAuth authorization. The prompt goes to stderr. The `[oauth]` token lives in `~/.ytrix/token.json`. Named projects use `~/.ytrix/tokens/{name}.json`, including `default`. A changed client ID or a token that records insufficient scopes requires a new sign-in.
 
 ### Multi-Project Setup (For Heavy Usage)
 
@@ -70,7 +70,8 @@ priority = 0
 
 ```bash
 ytrix projects                    # Show all projects and quota status
-ytrix projects_auth personal      # Authenticate a specific project
+ytrix projects_auth               # Authenticate the usual API account
+ytrix projects_auth personal      # Request fresh consent for this project
 ytrix --project personal ...      # Force use specific project
 ytrix --quota-group client ...    # Restrict to projects in group
 ```
@@ -176,8 +177,8 @@ ytrix plists2mlists playlists.txt --resume    # Resume interrupted batch
 Features:
 
 - **Matching** uses the same rules as a single copy. An update adds each missing video ID once.
-- **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. Permanently rejected videos are listed in the summary.
-- **Interrupted creation**. If YouTube may have created a playlist, resume checks for its exact title. Review any matching links before continuing. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
+- **Recovery**. Each source ID is copied once. Resume checks the target for missing occurrences, including repeated videos. Unavailable sources and temporary failures stay in the journal. Only explicit video rejections count as skips. Playlist and authorization errors keep the task for retry. Invalid input lines are reported separately.
+- **Interrupted creation**. Resume shows exact title matches and stops the uncertain task, even with no matches. Check the original account before using `--resume --retry-uncertain`. See [batch recovery](docs/errors.md#batch-operation-failed-mid-way).
 
 ### Split playlist by channel or year
 
@@ -201,7 +202,7 @@ ytrix yaml2mlists my_playlists.yaml --dry-run  # Preview changes
 ytrix yaml2mlists my_playlists.yaml            # Apply changes
 ```
 
-Omitted fields stay unchanged. A `videos` list sets the exact order and number of copies. Only `videos: []` empties a playlist. A blank or non-list value stops the entire import before any writes. Failed additions prevent removals for that playlist.
+Omitted fields stay unchanged. A `videos` list sets the exact order and number of copies. Only `videos: []` empties a playlist. A blank or non-list value stops the entire import before any writes. Failed additions prevent removals. After an uncertain insert, ytrix counts the copies on YouTube before retrying. It restricts visibility first and widens it only after membership edits succeed.
 
 Detailed and single-playlist exports read current membership from YouTube at one quota unit per page of up to 50 items per playlist. A failed read aborts the export. Preview edits before importing, since a saved list can become stale.
 

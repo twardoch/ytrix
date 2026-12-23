@@ -42,9 +42,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Skips the item
-- Continues with remaining items
-- Logs the missing resource
+- Batch inserts skip a missing video only for `videoNotFound`. A missing playlist or an unexplained 404 stops that playlist and keeps its task for `--resume`.
 
 **What you can do**:
 
@@ -57,13 +55,12 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Skips the item
-- Continues with remaining items
+- Batch copies stop adding to that playlist and retain the failed task in the journal.
 
 **What you can do**:
 
 - Check if you own the playlist you're modifying
-- Re-authenticate with `ytrix projects_auth <project>`
+- Run `ytrix projects_auth` for the account used by ordinary commands. Use `ytrix projects_auth NAME` to request fresh consent for a specific project.
 - Verify OAuth scopes include write access
 
 ### INVALID_REQUEST (400)
@@ -72,8 +69,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Skips the item
-- Logs the error
+- Batch inserts skip explicit invalid or duplicate video IDs. Other bad requests fail the task and preserve the journal.
 
 **What you can do**:
 
@@ -86,7 +82,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded, so ytrix checks the channel before trying it again.
+- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded. Follow the [recovery steps](#batch-operation-failed-mid-way) before retrying.
 
 **What you can do**:
 
@@ -99,7 +95,7 @@ This document catalogs all error types ytrix handles and how to resolve them.
 
 **What ytrix does**:
 
-- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded, so ytrix checks the channel before trying it again.
+- Batch copies keep the interrupted task for `--resume`. A create request may already have succeeded. Follow the [recovery steps](#batch-operation-failed-mid-way) before retrying.
 
 **What you can do**:
 
@@ -132,9 +128,12 @@ ytrix journal_status
 ytrix plists2mlists playlists.txt --resume
 ```
 
-Resume reads the journal, including failed and in-progress tasks. If a source cannot be read, it stays unfinished. Missing, private or invalid videos are reported as skipped. The journal clears automatically only after every playlist completes or is skipped.
+Resume reads failed and in-progress tasks from the journal, including sources that failed on the first read. It finishes any interrupted matching before copying. The journal clears automatically only after every playlist completes or is skipped.
 
-If creation was interrupted before the target ID was saved, resume checks playlists owned by the signed-in account for the exact title used in the request. With no match it tries creation again. With matches it prints every matching URL and leaves the task unfinished. Check those playlists yourself. Delete a confirmed stray copy and resume, or remove that source from the file and start a fresh batch without `--resume`. A fresh batch replaces a valid journal, so account for any other unfinished tasks first.
+If creation was interrupted before the target ID was saved, resume lists exact title matches on the signed-in channel and stops that task. **No match does not prove that creation failed.** Check the original account for renamed or private playlists. A matching title alone cannot identify a copy.
+
+- To create a new copy, first check every uncertain task and resolve any stray copies. Run `ytrix plists2mlists playlists.txt --resume --retry-uncertain`. This authorizes a new creation for each uncertain task, even if a matching title is visible.
+- To keep a copy and drop that source, account for all unfinished work before starting a fresh batch. A fresh batch replaces the journal. If the sole source is resolved and no work remains, run `ytrix journal_status --clear`. An empty input file cannot start a batch or clear the journal.
 
 A quota accounting warning means the local usage total may be low. A journal write error stops the batch. Correct the disk problem before resuming. If the journal is corrupt, both fresh and resumed copies refuse to replace it. Inspect the reported path and restore a valid file, or use `journal_status --clear` only if you intend to discard recovery data.
 

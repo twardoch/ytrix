@@ -30,17 +30,17 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import Any
 
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, ValidationError, field_validator
 
 
-class OAuthConfig(BaseModel):
+class OAuthConfig(BaseModel, hide_input_in_errors=True):
     """OAuth credentials (legacy single-project config)."""
 
     client_id: str
     client_secret: str
 
 
-class ProjectConfig(BaseModel):
+class ProjectConfig(BaseModel, hide_input_in_errors=True):
     """Configuration for a single GCP project.
 
     Attributes:
@@ -90,7 +90,7 @@ class ProjectConfig(BaseModel):
         return v
 
 
-class Config(BaseModel):
+class Config(BaseModel, hide_input_in_errors=True):
     """ytrix configuration.
 
     Supports both legacy single-project and multi-project modes.
@@ -235,7 +235,15 @@ def load_config() -> Config:
             "  client_id = 'your-client-id'\n"
             "  client_secret = 'your-client-secret'"
         )
-    with open(config_path, "rb") as f:
-        data = tomllib.load(f)
-    config: Config = Config.model_validate(data)
-    return config
+    try:
+        with open(config_path, "rb") as f:
+            data = tomllib.load(f)
+    except ValueError:
+        raise ValueError(
+            "Cannot parse config.toml. Check the TOML syntax and UTF-8 encoding."
+        ) from None
+    try:
+        return Config.model_validate(data)
+    except ValidationError as error:
+        # Pydantic's errors() and json() still contain input even when str() hides it.
+        raise ValueError(str(error)) from None

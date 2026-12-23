@@ -196,7 +196,7 @@ def test_duplicate_sources_keep_first(youtube: FakeYouTube, isolated_home: Path)
         result = YtrixCLI(json_output=True).plists2mlists(path)
     assert youtube.playlists == ALL_VIDEOS
     assert result["summary"]["total"] == 1
-    assert extract.call_count == 2
+    extract.assert_called_once_with("PLsource")
 
 
 @pytest.mark.parametrize("error", [make_http_error(429), make_http_error(503), OSError("lost")])
@@ -220,9 +220,9 @@ def test_permanent_skips_reported_on_resume(
 ) -> None:
     path = write_config(isolated_home, 1)
     youtube.errors = {
-        1: make_http_error(404),
-        2: make_http_error(403, "private"),
-        3: make_http_error(400),
+        1: make_http_error(404, "videoNotFound"),
+        2: make_http_error(400, "videoAlreadyInPlaylist"),
+        3: make_http_error(400, "invalidVideoId"),
         4: TimeoutError(),
     }
     cli = YtrixCLI(json_output=json_output)
@@ -303,11 +303,11 @@ def test_ambiguous_create_requires_title_check(
         listing.assert_called_once_with("p0")
         message = result["tasks"][0]["error"]
         assert "list=PL1" in message and "list=PL2" in message and "list=PL3" not in message
-        assert "delete" in message and "remove" in message
+        assert "original account" in message and "--retry-uncertain" in message
         assert not youtube.calls
         assert journal.load_journal().tasks[0].create_started
         listing.return_value = copies[2:]
-        cli.plists2mlists(path, resume=True)
+        cli.plists2mlists(path, resume=True, retry_uncertain=True)
     assert youtube.playlists == ALL_VIDEOS
 
 
@@ -392,3 +392,182 @@ def test_rate_limit_retries_with_selected_client(
     assert [call.args[0] for call in request.call_args_list] == ["p0", "p1"]
     assert youtube.calls == [("p1", v.id) for v in SOURCE.videos]
     assert youtube.playlists == ALL_VIDEOS
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"),
+    [
+        (403, "insufficientPermissions"),
+        (403, "playlistItemsNotAccessible"),
+        (404, "playlistNotFound"),
+        (404, "unknown"),
+        (400, "badRequest"),
+        (400, "invalidValue"),
+        (400, "duplicate"),
+    ],
+)
+def test_playlist_errors_stop_inserts_and_keep_task(
+    youtube: FakeYouTube, isolated_home: Path, status: int, reason: str
+) -> None:
+    path = write_config(isolated_home, 1)
+    youtube.errors = {i: make_http_error(status, reason) for i in range(1, 5)}
+    result = YtrixCLI(json_output=True).plists2mlists(path)
+    assert youtube.inserts == 1
+    assert result["summary"]["failed"] == 1
+    assert result["summary"]["videos_skipped"] == 0
+    assert journal.load_journal().tasks[0].target_playlist_id == "PLnew0"
+
+
+@pytest.mark.parametrize("reason", ["invalidValue", "duplicate"])
+def test_video_id_specific_rejection_skips_only_that_video(
+    youtube: FakeYouTube, isolated_home: Path, reason: str
+) -> None:
+    path = write_config(isolated_home, 1)
+    error = make_http_error(400, reason)
+    detail = {"reason": reason, "location": "snippet.resourceId.videoId"}
+    error.content = json.dumps({"error": {"errors": [detail]}}).encode()
+    youtube.errors[1] = error
+    result = YtrixCLI(json_output=True).plists2mlists(path)
+    assert result["tasks"][0]["skipped_video_ids"] == ["v0"]
+    assert youtube.playlists == {"PLnew0": ["v1", "v2", "v3"]}
+
+
+def test_resume_interrupted_matching(youtube: FakeYouTube, isolated_home: Path) -> None:
+    path = write_config(isolated_home, 1)
+    cli = YtrixCLI(json_output=True)
+    with patch("ytrix.cli.batch.load_target_playlists_with_videos") as discover:
+        discover.side_effect = [KeyboardInterrupt(), [SOURCE], [SOURCE]]
+        with pytest.raises(KeyboardInterrupt):
+            cli.plists2mlists(path)
+        before = journal.get_journal_path().read_bytes()
+        for preview in (True, False):
+            result = cli.plists2mlists(path, resume=True, dry_run=preview)
+            assert result["summary"]["skipped"] == 1
+            if preview:
+                assert journal.get_journal_path().read_bytes() == before
+        assert discover.call_count == 3
+    assert not youtube.calls
+    assert journal.load_journal() is None
+
+
+def test_resume_keeps_completed_no_match_decision(
+    youtube: FakeYouTube, isolated_home: Path
+) -> None:
+    path = write_config(isolated_home, 1)
+    cli = YtrixCLI(json_output=True)
+    with (
+        patch.object(cli, "_execute_batch", side_effect=KeyboardInterrupt()),
+        pytest.raises(KeyboardInterrupt),
+    ):
+        cli.plists2mlists(path)
+    assert journal.load_journal().tasks[0].match_type == "none"
+    with patch("ytrix.cli.batch.load_target_playlists_with_videos") as discover:
+        cli.plists2mlists(path, resume=True)
+        discover.assert_not_called()
+    assert youtube.playlists == ALL_VIDEOS
+
+
+@pytest.mark.parametrize("visible", [True, False])
+def test_uncertain_create_requires_explicit_retry(
+    youtube: FakeYouTube, isolated_home: Path, visible: bool
+) -> None:
+    path = write_config(isolated_home, 2)
+
+    def lost(*args: str) -> None:
+        youtube.create(*args)
+        raise TimeoutError("lost")
+
+    with patch("ytrix.api.create_playlist_raw", side_effect=lost):
+        YtrixCLI(json_output=True, project="p0").plists2mlists(path)
+    cli = YtrixCLI(json_output=True, project="p1")
+    owned = [Playlist("PLnew0", "Source" if visible else "Renamed")]
+    with patch("ytrix.api.list_my_playlists", return_value=owned):
+        result = cli.plists2mlists(path, resume=True)
+        assert youtube.calls == [("p0", "create")]
+        assert "--retry-uncertain" in result["tasks"][0]["error"]
+        assert journal.load_journal().tasks[0].create_started
+        cli.plists2mlists(path, resume=True, retry_uncertain=True)
+    assert youtube.calls[1] == ("p1", "create")
+    assert journal.load_journal() is None
+
+
+@pytest.mark.parametrize("other", [True, False])
+def test_initial_extraction_failure_retries_by_id(
+    youtube: FakeYouTube, isolated_home: Path, other: bool
+) -> None:
+    path = write_config(isolated_home, 1)
+    Path(path).write_text(
+        "https://youtube.com/playlist?list=PLsource\n" + ("PLok" if other else "")
+    )
+    cli = YtrixCLI(json_output=True)
+    with patch(
+        "ytrix.extractor.extract_playlist",
+        side_effect=[TimeoutError("timeout"), Playlist("PLok", "OK")],
+    ):
+        result = cli.plists2mlists(path)
+    assert result["summary"]["failed"] == 1
+    assert result["summary"]["completed"] == int(other)
+    assert (cli._manager is not None) == other
+    task = journal.load_journal().tasks[0]
+    assert (task.source_playlist_id, task.status, task.error) == ("PLsource", "failed", "timeout")
+    with patch("ytrix.cli.batch.load_target_playlists_with_videos", return_value=[SOURCE]):
+        resumed = cli.plists2mlists(path, resume=True)
+    assert resumed["summary"]["skipped"] == 1
+    assert resumed["tasks"][0]["error"] is None
+    assert journal.load_journal() is None
+
+
+@pytest.mark.parametrize("json_output", [True, False])
+@pytest.mark.parametrize("other", [True, False])
+@pytest.mark.parametrize("line", ["bad!", "[/oops]"])
+def test_invalid_line_reported(
+    line: str,
+    youtube: FakeYouTube,
+    isolated_home: Path,
+    capsys: pytest.CaptureFixture[str],
+    json_output: bool,
+    other: bool,
+) -> None:
+    path = write_config(isolated_home, 1)
+    Path(path).write_text(line + "\n" + ("PLsource" if other else ""))
+    result = YtrixCLI(json_output=json_output).plists2mlists(path)
+    output = capsys.readouterr().out
+    assert line in output
+    if json_output:
+        assert json.loads(output) == result
+        assert line in (result["input_errors"][0] if other else result["error"])
+    assert bool(youtube.calls) == other
+
+
+@pytest.mark.parametrize(
+    "errors",
+    [
+        None,
+        {"reason": "videoNotFound"},
+        [{"reason": "videoNotFound"}, {"reason": "playlistNotFound"}],
+    ],
+)
+def test_malformed_or_mixed_api_errors_keep_task(
+    youtube: FakeYouTube, isolated_home: Path, errors: object
+) -> None:
+    path = write_config(isolated_home, 1)
+    error = make_http_error(404)
+    error.content = json.dumps({"error": {"errors": errors}}).encode()
+    youtube.errors[1] = error
+    result = YtrixCLI(json_output=True).plists2mlists(path)
+    assert result["summary"]["failed"] == 1
+    assert journal.load_journal().tasks[0].target_playlist_id == "PLnew0"
+
+
+def test_clear_reconciled_single_source(isolated_home: Path) -> None:
+    path = write_config(isolated_home, 1)
+    batch = journal.create_journal([("PLsource", "Source")])
+    batch.tasks[0].create_started = True
+    journal.save_journal(batch)
+    Path(path).write_text("")
+    cli = YtrixCLI(json_output=True)
+    with pytest.raises(ValueError, match="No playlist URLs"):
+        cli.plists2mlists(path)
+    assert journal.load_journal() == batch
+    assert cli.journal_status(clear=True) == {"cleared": True}
+    assert journal.load_journal() is None

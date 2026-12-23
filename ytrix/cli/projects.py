@@ -9,8 +9,16 @@ from rich.console import Console
 from rich.prompt import Prompt
 
 from ytrix import quota
+from ytrix.auth import load_credentials
 from ytrix.cli.base import BaseCLI, console
-from ytrix.config import Config, ProjectConfig, get_config_dir, load_config, write_text_atomic
+from ytrix.config import (
+    Config,
+    ProjectConfig,
+    get_config_dir,
+    get_token_path,
+    load_config,
+    write_text_atomic,
+)
 from ytrix.projects import ProjectStatus, get_project_manager
 
 
@@ -89,50 +97,31 @@ class ProjectsCLI(BaseCLI):
         return None
 
     def projects_auth(self, name: str | None = None) -> dict[str, Any] | None:
-        """Authenticate a project (triggers OAuth flow if needed).
+        """Authenticate the API account or request fresh consent for a named project.
 
         Args:
-            name: Project name to authenticate (default: current project)
-
-        Example:
-            ytrix projects_auth           # Auth current project
-            ytrix projects_auth backup    # Auth specific project
+            name: Project to reauthorize. Omit to use the usual API selection.
         """
         config = load_config()
         manager = get_project_manager(config)
-
-        if name:
-            manager.select_project(name)
-
-        project = manager.current_project
+        project = self._select_project(config, manager, name)
+        label = project.name if project else "default"
+        token = get_token_path(label if project and config.projects else None)
 
         if not self._json:
-            console.print(f"[blue]Authenticating project '{project.name}'...[/blue]")
+            console.print(f"[blue]Authenticating project '{label}'...[/blue]")
 
         try:
-            manager.get_credentials()
-
-            if self._json:
-                return self._output(
-                    {
-                        "project": project.name,
-                        "authenticated": True,
-                    }
-                )
-
-            console.print(f"[green]Project '{project.name}' authenticated successfully[/green]")
-
+            load_credentials(token, project or config.oauth, force=name is not None)
         except Exception as e:
             if self._json:
-                return self._output(
-                    {
-                        "project": project.name,
-                        "authenticated": False,
-                        "error": str(e),
-                    }
-                )
+                return self._output({"project": label, "authenticated": False, "error": str(e)})
             console.print(f"[red]Authentication failed: {e}[/red]")
+            return None
 
+        if self._json:
+            return self._output({"project": label, "authenticated": True})
+        console.print(f"[green]Project '{label}' authenticated successfully[/green]")
         return None
 
     def projects_select(self, name: str) -> dict[str, Any] | None:

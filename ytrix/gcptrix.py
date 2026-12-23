@@ -15,14 +15,7 @@ from typing import Any
 
 from ytrix.logging import logger
 
-# Google-managed accounts exist in every project and must not be recreated
-MANAGED_SERVICE_ACCOUNT_PATTERNS = (
-    "-compute@",
-    "@cloudservices",
-    "@cloudbuild",
-    "@appspot",
-    "firebase-adminsdk",
-)
+MANAGED_SERVICE_ACCOUNT_PATTERNS = ("-compute@", "@cloudservices", "@cloudbuild", "@appspot")
 
 
 class GcloudError(Exception):
@@ -31,6 +24,17 @@ class GcloudError(Exception):
 
 class AuthenticationError(Exception):
     """Raised when gcloud authentication is missing or invalid."""
+
+
+def _parse_json[T](output: str, expected: type[T]) -> T:
+    """Keep malformed gcloud output inside the failed step."""
+    try:
+        data = json.loads(output)
+    except json.JSONDecodeError as exc:
+        raise GcloudError("Invalid JSON from gcloud") from exc
+    if not isinstance(data, expected):
+        raise GcloudError(f"Expected a JSON {expected.__name__} from gcloud")
+    return data
 
 
 def check_gcloud_installed() -> bool:
@@ -131,7 +135,14 @@ def get_project_info(project_id: str, dry_run: bool = False) -> dict[str, Any]:
         return {"projectId": project_id, "parent": None}
 
     output = run_gcloud_command(["gcloud", "projects", "describe", project_id, "--format=json"])
-    info: dict[str, Any] = json.loads(output)
+    info = _parse_json(output, dict)
+    parent = info.get("parent")
+    if parent is not None and not (
+        isinstance(parent, dict)
+        and isinstance(parent.get("type"), str)
+        and isinstance(parent.get("id"), str)
+    ):
+        raise GcloudError("Invalid project parent from gcloud")
     return info
 
 
@@ -150,7 +161,7 @@ def project_exists(project_id: str, dry_run: bool = False) -> bool:
             "--format=json",
         ]
     )
-    projects = json.loads(output)
+    projects = _parse_json(output, list)
     return len(projects) > 0
 
 
@@ -164,8 +175,9 @@ def get_project_labels(project_id: str, dry_run: bool = False) -> dict[str, str]
     )
     if not output:
         return {}
-    data = json.loads(output) or {}
-    labels: dict[str, str] = data.get("labels") or {}
+    labels = _parse_json(output, dict).get("labels", {})
+    if not isinstance(labels, dict) or not all(isinstance(v, str) for v in labels.values()):
+        raise GcloudError("Invalid project labels from gcloud")
     return labels
 
 
@@ -203,7 +215,11 @@ def get_billing_info(project_id: str, dry_run: bool = False) -> dict[str, Any]:
     output = run_gcloud_command(
         ["gcloud", "billing", "projects", "describe", project_id, "--format=json"]
     )
-    info: dict[str, Any] = json.loads(output)
+    info = _parse_json(output, dict)
+    if not isinstance(info.get("billingEnabled", False), bool) or not isinstance(
+        info.get("billingAccountName", ""), str
+    ):
+        raise GcloudError("Invalid billing information from gcloud")
     return info
 
 
@@ -231,8 +247,16 @@ def get_enabled_services(project_id: str, dry_run: bool = False) -> list[str]:
     output = run_gcloud_command(
         ["gcloud", "services", "list", "--project", project_id, "--format=json"]
     )
-    services = json.loads(output)
-    return [s["config"]["name"] for s in services if s["state"] == "ENABLED"]
+    enabled = []
+    for service in _parse_json(output, list):
+        match service:
+            case {"state": "ENABLED", "config": {"name": str(name)}} if name:
+                enabled.append(name)
+            case {"state": "DISABLED"}:
+                continue
+            case _:
+                raise GcloudError("Invalid service from gcloud")
+    return enabled
 
 
 def enable_service(project_id: str, service: str, dry_run: bool = False) -> None:
@@ -251,7 +275,14 @@ def get_service_accounts(project_id: str, dry_run: bool = False) -> list[dict[st
     output = run_gcloud_command(
         ["gcloud", "iam", "service-accounts", "list", "--project", project_id, "--format=json"]
     )
-    accounts: list[dict[str, Any]] = json.loads(output) if output else []
+    accounts = _parse_json(output, list)
+    for account in accounts:
+        if not (
+            isinstance(account, dict)
+            and isinstance(account.get("email"), str)
+            and isinstance(account.get("displayName", ""), str)
+        ):
+            raise GcloudError("Invalid service account from gcloud")
     return accounts
 
 
@@ -260,7 +291,8 @@ def get_custom_service_accounts(project_id: str, dry_run: bool = False) -> list[
     return [
         account
         for account in get_service_accounts(project_id, dry_run)
-        if account.get("email", "").endswith(".iam.gserviceaccount.com")
+        if account["email"].endswith(".iam.gserviceaccount.com")
+        and not account["email"].startswith("firebase-adminsdk")
         and not any(p in account["email"] for p in MANAGED_SERVICE_ACCOUNT_PATTERNS)
     ]
 

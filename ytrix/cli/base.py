@@ -8,7 +8,7 @@ from typing import Any
 from rich.console import Console
 
 from ytrix import __version__, api, quota
-from ytrix.config import Config, get_config_dir
+from ytrix.config import Config, ProjectConfig, get_config_dir
 from ytrix.logging import configure_logging, logger
 from ytrix.projects import ProjectManager, get_project_manager
 
@@ -80,7 +80,7 @@ class BaseCLI:
         """Report a command failure in the selected output format."""
         if self._json:
             return self._output({"success": False, "error": message})
-        console.print(f"[red]{prefix}{message}[/red]")
+        console.print(f"{prefix}{message}", style="red", markup=False)
         if hint:
             console.print(hint)
         return None
@@ -124,21 +124,25 @@ class BaseCLI:
         )
         console.print()
 
-    def _get_youtube_client(self, config: Config) -> Any:
-        """Get YouTube API client, using ProjectManager for multi-project configs.
-
-        If --project was specified, selects that project.
-        If --quota-group was specified, selects from that group.
-        Otherwise, [oauth] takes precedence over a single named project.
-        """
-        manager = get_project_manager(config)
-        self._manager = manager  # Store for quota rotation in batch operations
-
-        if self._project:
-            manager.select_project(self._project)
-        elif self._quota_group:
+    def _select_project(
+        self, config: Config, manager: ProjectManager, name: str | None = None
+    ) -> ProjectConfig | None:
+        """Select the account for API calls and sign-in. None means legacy OAuth."""
+        if name is None:
+            name = self._project
+        if name is not None:
+            manager.select_project(name)
+        elif self._quota_group is not None:
             manager.select_context(quota_group=self._quota_group)
         elif not config.projects or (config.oauth and not config.is_multi_project):
+            return None
+        return manager.current_project
+
+    def _get_youtube_client(self, config: Config) -> Any:
+        """Get the selected YouTube client and track usage for batch rotation."""
+        manager = get_project_manager(config)
+        self._manager = manager
+        if self._select_project(config, manager) is None:
             # With a named backup the manager tracks that project, not the legacy account.
             quota.get_tracker().on_record = None if config.projects else manager.record_quota
             return api.get_youtube_client(config)

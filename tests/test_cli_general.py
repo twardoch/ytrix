@@ -280,11 +280,23 @@ private-second'''
 accessTOKEN = "private-token"
 api_key = "private-key"
 password = ["private-password"]
+WEBSHARE_PROXY_PASS = "private-pass"
+credentials = { login = "private-login" }
 """)
     YtrixCLI(json_output=as_json).config()
     out = capsys.readouterr().out
     assert "private-" not in out
-    assert "visible" in out and out.count("<hidden>") == 5
+    assert "visible" in out and out.count("<hidden>") == 7
+
+
+@pytest.mark.parametrize("section", ["[oauth]", "[[projects]]"])
+def test_ls_invalid_config_hides_secret(section: str, cli_json: YtrixCLI) -> None:
+    (get_config_dir() / "config.toml").write_text(
+        f'channel_id = "UC123"\n{section}\nclient_secret = "private-secret"'
+    )
+    with pytest.raises(ValueError, match="client_id") as error:
+        cli_json.ls()
+    assert "private-secret" not in str(error.value)
 
 
 @pytest.mark.parametrize("as_json", [True, False])

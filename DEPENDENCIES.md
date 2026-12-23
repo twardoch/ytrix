@@ -4,7 +4,7 @@
 
 | Package                  | Version    | Purpose               | Justification                                            |
 | ------------------------ | ---------- | --------------------- | -------------------------------------------------------- |
-| fire                     | >=0.5.0    | CLI framework         | Minimal config, auto-generates help from docstrings      |
+| fire                     | >=0.7,<0.8 | CLI framework         | Minimal config, auto-generates help from docstrings      |
 | rich                     | >=13.0.0   | Console output        | Progress bars, colored output, tables                    |
 | google-api-python-client | >=2.100.0  | YouTube Data API v3   | Official Google client, required for playlist writes     |
 | google-auth-oauthlib     | >=1.1.0    | OAuth2 authentication | Required for YouTube API user authorization              |

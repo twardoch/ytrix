@@ -21,7 +21,7 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "fire>=0.5.0",
+  "fire>=0.7,<0.8",
   "rich>=13.0.0",
   "google-api-python-client>=2.100.0",
   "google-auth>=2.23.0",

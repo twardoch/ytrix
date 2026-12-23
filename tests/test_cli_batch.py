@@ -4,11 +4,12 @@
 import json
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 from google.oauth2.credentials import Credentials
 
+from tests.conftest import make_http_error
 from tests.test_batch_resume import write_config
 from ytrix import journal, projects, quota
 from ytrix.__main__ import YtrixCLI
@@ -193,13 +194,11 @@ def playlist(count: int) -> dict:
     return {"title": "Source", "entries": [{"id": f"v{i}"} for i in range(count)]}
 
 
-@pytest.mark.parametrize("contents", ["", "# ignored\n\n# another", "bad!"])
+@pytest.mark.parametrize("contents", ["", "# ignored\n\n# another"])
 def test_empty_batch_rejected(isolated_home, contents):
     path = write_config(isolated_home, 2)
     Path(path).write_text(contents)
-    with pytest.raises(
-        ValueError, match="No valid playlists" if contents == "bad!" else "No playlist URLs"
-    ):
+    with pytest.raises(ValueError, match="No playlist URLs"):
         YtrixCLI().plists2mlists(path)
     assert journal.load_journal() is None
 
@@ -213,10 +212,11 @@ def test_preview_after_missing_journal(batch_api, isolated_home, json_output, ca
     if json_output:
         assert json.loads(out) == result
         assert result["dry_run"] and result["quota_estimate"]["total"] == 250
-        assert [t["source_playlist_id"] for t in result["tasks"]] == ["PLsource"]
+        assert [t["source_playlist_id"] for t in result["tasks"]] == ["PLgone", "PLsource"]
+        assert result["tasks"][0]["status"] == "failed"
     else:
         assert "No journal found, starting fresh" in out
-        assert "Skipped PLgone: gone" in out
+        assert "Failed to extract PLgone: gone" in out
         assert "Would create: 1 playlists" in out
     batch_api[1].playlists().insert.assert_not_called()
 
@@ -328,13 +328,13 @@ def test_batch_error_stops_only_on_quota(
 
 
 def test_skipped_video_does_not_prevent_later_insert(
-    batch_api, isolated_home, not_found_error, capsys
-):
+    batch_api: tuple[MagicMock, MagicMock], isolated_home: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     path = write_config(isolated_home, 2)
     extract, client = batch_api
     extract.side_effect = [playlist(2), {"entries": []}]
     insert = client.playlistItems().insert
-    insert().execute.side_effect = [not_found_error, {"id": "item"}]
+    insert().execute.side_effect = [make_http_error(404, "videoNotFound"), {"id": "item"}]
     result = YtrixCLI(throttle=0, json_output=True).plists2mlists(path)
     assert json.loads(capsys.readouterr().out) == result
     assert result["tasks"][0]["videos_added"] == 1

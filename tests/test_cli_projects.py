@@ -227,7 +227,7 @@ def test_projects_select(config_file, capsys, as_json, name):
 def test_projects_auth(config_file, capsys, as_json, name):
     creds = Credentials("access", refresh_token="refresh", client_id="id1", client_secret="secret")
 
-    def authorize(*, port: int) -> Credentials | None:
+    def authorize(*, port: int, prompt: str | None = None) -> Credentials | None:
         print("Please authorize at the following URL")
         return creds if name else None
 
@@ -308,3 +308,67 @@ def test_quota_group_selects_credentials(config_file, mock_youtube_client):
     assert build.call_args.kwargs["http"].credentials.token == "work-token"
     assert get_token_path("p4").exists()
     assert not get_token_path("p0").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "scopes", "prompt"),
+    [
+        (None, ["https://www.googleapis.com/auth/youtube.readonly"], True),
+        (None, "https://www.googleapis.com/auth/youtube.readonly", True),
+        (None, ["https://www.googleapis.com/auth/youtube"], False),
+        (None, [], True),
+        ("p0", ["https://www.googleapis.com/auth/youtube.readonly"], True),
+        ("p0", ["https://www.googleapis.com/auth/youtube"], True),
+    ],
+)
+def test_projects_auth_checks_saved_scopes(
+    config_file: Path, cli_json: YtrixCLI, name: str | None, scopes: str | list[str], prompt: bool
+) -> None:
+    token = get_token_path("p0")
+    token.write_text(
+        json.dumps(
+            {
+                "client_id": "id0",
+                "client_secret": "secret",
+                "token": "old",
+                "refresh_token": "refresh",
+                "expiry": "2099-01-01T00:00:00Z",
+                "scopes": scopes,
+            }
+        )
+    )
+    with patch(
+        "ytrix.auth.InstalledAppFlow.run_local_server", return_value=Credentials("new")
+    ) as flow:
+        assert cli_json.projects_auth(name)["authenticated"]
+    assert flow.call_count == int(prompt)
+    if name:
+        flow.assert_called_once_with(port=0, prompt="consent")
+    assert json.loads(token.read_text())["token"] == ("new" if prompt else "old")
+
+
+@pytest.mark.parametrize(
+    ("options", "project"),
+    [({}, None), ({"project": "backup"}, "backup"), ({"quota_group": "work"}, "backup")],
+)
+def test_projects_auth_uses_api_account(
+    config_file: Path, options: dict[str, str], project: str | None
+) -> None:
+    config_file.write_text(
+        'channel_id = "UC"\n[oauth]\nclient_id = "legacy"\nclient_secret = "s"\n'
+        '[[projects]]\nname = "backup"\nclient_id = "backup"\nclient_secret = "s"\n'
+        'quota_group = "work"\n'
+    )
+    with patch("ytrix.auth.InstalledAppFlow.run_local_server", return_value=Credentials("new")):
+        result = YtrixCLI(json_output=True, **options).projects_auth()
+    assert result == {"project": project or "default", "authenticated": True}
+    assert get_token_path(project).exists()
+    assert not get_token_path(None if project else "backup").exists()
+
+
+@pytest.mark.parametrize("option", ["project", "quota_group"])
+def test_empty_selector_cannot_fall_back_to_first_project(config_file: Path, option: str) -> None:
+    cli = YtrixCLI(json_output=True, **{option: ""})
+    with patch.object(ProjectManager, "get_client"), pytest.raises(ValueError):
+        cli._get_youtube_client(load_config())
+    assert not cli.config()["success"]

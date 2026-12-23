@@ -3,7 +3,7 @@
 
 import json
 import subprocess
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -489,3 +489,97 @@ def test_init_json_reports_failed_billing_link(gcloud, capsys):
     result = json.loads(capsys.readouterr().out)
     assert not result["billing_linked"] and result["youtube_enabled"]
     assert not result["success"] and result["failed"] == ["billing"]
+
+
+CLONE_CREATED = [*AUTH, reply("source"), reply([]), reply(INFO), reply()]
+
+
+def test_clone_filters_firebase_prefix_only_on_account_id(
+    gcloud: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    source = "my-firebase-adminsdk"
+    accounts = [
+        {"email": f"{name}@{source}.iam.gserviceaccount.com"}
+        for name in ("worker", "my-firebase-adminsdk", "firebase-adminsdk-abcd")
+    ]
+    gcloud.side_effect = [
+        *CLONE_CREATED,
+        reply({}),
+        reply({}),
+        reply([]),
+        reply(accounts),
+        reply(),
+        reply(),
+    ]
+    result = YtrixCLI(json_output=True).gcp_clone(source, "copy")
+    assert json.loads(capsys.readouterr().out) == result
+    assert result["success"]
+    assert result["created_service_accounts"] == ["worker", "my-firebase-adminsdk"]
+
+
+@pytest.mark.parametrize(
+    ("labels", "billing", "services", "accounts"),
+    [
+        ('{"labels":', '{"billingEnabled":', [{"config": {"name": "youtube"}}], "["),
+        ({"labels": ["bad"]}, {"billingAccountName": 42}, [{"state": "ENABLED"}], [{}]),
+        ([], [], {}, [None]),
+        ({"labels": {"name": 1}}, {"billingEnabled": "no"}, [None], [{"email": 1}]),
+    ],
+)
+def test_clone_malformed_responses_preserve_partial_json(
+    gcloud: MagicMock,
+    capsys: pytest.CaptureFixture[str],
+    labels: object,
+    billing: object,
+    services: object,
+    accounts: object,
+) -> None:
+    gcloud.side_effect = [
+        *CLONE_CREATED,
+        reply(labels),
+        reply(billing),
+        reply(services),
+        reply(accounts),
+    ]
+    result = YtrixCLI(json_output=True).gcp_clone("source", "copy")
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["project_created"]
+    assert result["failed"] == ["labels", "billing", "services", "service_accounts"]
+
+
+def test_clone_missing_service_state_keeps_successful_accounts(
+    gcloud: MagicMock, capsys: pytest.CaptureFixture[str]
+) -> None:
+    missing_state = [{"config": {"name": "youtube.googleapis.com"}}]
+    gcloud.side_effect = [
+        *CLONE_CREATED,
+        reply({}),
+        reply({}),
+        reply(missing_state),
+        reply(ACCOUNTS),
+        reply(),
+    ]
+    result = YtrixCLI(json_output=True).gcp_clone("source", "copy")
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["project_created"]
+    assert result["failed"] == ["services"]
+    assert result["created_service_accounts"] == ["worker"]
+
+
+@pytest.mark.parametrize(
+    ("responses", "step"),
+    [
+        ([reply({})], "check_target"),
+        ([reply([]), reply({"parent": {"type": "folder"}})], "source_info"),
+    ],
+)
+def test_clone_malformed_project_response_stops_before_creation(
+    gcloud: MagicMock,
+    capsys: pytest.CaptureFixture[str],
+    responses: list[subprocess.CompletedProcess[str]],
+    step: str,
+) -> None:
+    gcloud.side_effect = [*AUTH, reply("source"), *responses]
+    result = YtrixCLI(json_output=True).gcp_clone("source", "copy")
+    assert json.loads(capsys.readouterr().out) == result
+    assert not result["success"] and result["failed"] == [step]

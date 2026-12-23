@@ -18,7 +18,7 @@ These flags apply to every command:
 | `--quota-group GROUP` | Restrict project selection to a quota group   |
 | `--quiet`             | Suppress non-essential output                 |
 
-Use `--no-dedup`, `--nodedup` or `--dedup=False` to turn off a boolean option. Unknown flags stop the command before it runs.
+Use `--no-dedup`, `--nodedup` or `--dedup=False` to turn off a boolean option. Options can precede the command. Global short flags take precedence, so `-t` sets the throttle and `-v` enables verbose output. Use `--title` or `--video` for command options. Unknown flags, surplus arguments, a standalone `-` and custom Fire separators stop the command before it runs. Project and group names, IDs, titles and paths keep their literal spelling.
 
 ## Utility Commands
 
@@ -32,7 +32,8 @@ ytrix cache_clear      # Clear all cached data
 ytrix journal_status   # Batch operation progress
 ytrix projects         # Show configured projects and quota
 ytrix projects_add NAME    # Add a project to config.toml interactively
-ytrix projects_auth NAME   # Authenticate a specific project
+ytrix projects_auth        # Use the same selection as ordinary API calls
+ytrix projects_auth NAME   # Request fresh consent for a specific project
 ytrix projects_select NAME # Make a project the active one
 ytrix gcp_init ID          # Create a GCP project with the YouTube API enabled
 ytrix gcp_clone ID SUFFIX  # Copy labels, billing link, services and service accounts
@@ -44,7 +45,7 @@ ytrix gcp_guide ID         # OAuth setup steps for a project
 
 `--json-output quota_status --all-projects` includes persisted daily usage in `projects[].quota_used`. The top-level `used` counts only the current session.
 
-`gcp_init` and `gcp_clone` return a `failed` list in JSON. If any requested step fails, `success` is false. After project creation, check `project_created`, `billing_linked` and `youtube_enabled` for initialization or `labels_copied`, `enabled_services` and `created_service_accounts` for a clone. A partial failure leaves successful changes in place.
+`gcp_init` and `gcp_clone` return a `failed` list in JSON. If any requested step fails, `success` is false. After project creation, check `project_created`, `billing_linked` and `youtube_enabled` for initialization or `labels_copied`, `enabled_services` and `created_service_accounts` for a clone. Malformed gcloud responses count as failed steps. A partial failure leaves successful changes in place. The Firebase account prefix is checked only in the account ID.
 
 ## List Playlists
 
@@ -69,6 +70,8 @@ ytrix plist2mlist PLxxxxxx --no-dedup        # Skip duplicate check
 ytrix plist2mlist PLxxxxxx --privacy unlisted
 ```
 
+Copy commands avoid automatic retries of creates and inserts after a lost response. Check YouTube before repeating the command.
+
 Single and batch copies compare distinct source video IDs. Order and repeated IDs do not affect the match. A target with every source ID counts as exact, even with extra videos, so ytrix skips it. If the best match contains at least 75% of the IDs but lacks some, ytrix adds the missing ones. Below 75%, ytrix creates a playlist.
 
 ### Merge multiple playlists into one
@@ -88,7 +91,7 @@ ytrix plists2mlists playlists.txt --resume    # Resume after interruption
 
 The first occurrence of each source playlist ID wins, even if different URLs point to it. New copies preserve repeated videos. Partial matches add each missing video ID once. On resume, ytrix reads the target through the API and adds only missing occurrences.
 
-Temporary failures and unavailable sources remain in the journal. The batch summary counts permanently skipped videos in `videos_skipped`. Each JSON task lists its `skipped_video_ids`. [Recovery steps](errors.md#batch-operation-failed-mid-way) cover interrupted creates and corrupt journals.
+Temporary failures, authorization errors and initially unavailable sources remain in the journal. Resume (`-r`) finishes any missing matching decisions. Invalid lines appear in `input_errors` alongside valid tasks. If no line can be parsed, the command reports an error and leaves any existing journal untouched. The batch summary counts permanently skipped videos in `videos_skipped`. Each JSON task lists its `skipped_video_ids`. An uncertain creation requires [manual review](errors.md#batch-operation-failed-mid-way) before `--resume --retry-uncertain` can create another copy.
 
 ### Split a playlist by channel or year
 
@@ -133,7 +136,9 @@ playlists:
 
 Supply the playlist ID and only the fields you want to edit. Omitted title, description, privacy and videos stay unchanged. A blank `videos:`, `null`, `false` or any other non-list value rejects the file before any edits. Use `videos: []` to remove every item.
 
-List order determines playback order, including repeated IDs. A dry run shows additions, removals and any final reorder. Import adds missing copies first, then removes surplus items and moves the remaining items into order. If any addition fails, earlier successful edits remain, and removals and reordering for that playlist are skipped. JSON reports `applied: false`, `videos_failed` and any `removals_skipped`.
+Visibility follows the order `private`, `unlisted`, `public`. Imports restrict visibility before editing videos. They widen it last, checking the final membership against any supplied list first.
+
+List order determines playback order, including repeated IDs. A dry run shows additions, removals and any final reorder. Import adds missing copies first, then removes surplus items and moves the remaining items into order. After a timeout or server error, ytrix rereads membership and retries once only if the requested occurrence is missing. If any addition fails, earlier successful edits remain, and removals and reordering for that playlist are skipped. JSON reports `applied: false`, `videos_failed` and any `removals_skipped`.
 
 ## Subtitle / Transcript Extraction
 

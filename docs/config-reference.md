@@ -100,7 +100,7 @@ A batch copy of 10 playlists × 100 videos ≈ 50,500 units (needs ~5 projects a
 | `~/.ytrix/tokens/{name}.json` | Per-project OAuth tokens      |
 | `~/.ytrix/quota_state.json`   | Daily quota usage per project |
 
-On load, ytrix restricts token permissions to `0600`. It checks the configured client ID before reusing or refreshing a token. If the ID changes, authorize again. A cached file shown by `config` only indicates that the file exists.
+On load, ytrix restricts token permissions to `0600`. It checks the configured client ID and any stored scopes before reusing or refreshing a token. A different ID or insufficient scopes require authorization. Older tokens without a scopes field remain usable. A cached file shown by `config` only indicates that the file exists.
 
 ## API proxies
 

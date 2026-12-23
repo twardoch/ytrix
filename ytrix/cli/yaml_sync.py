@@ -12,6 +12,29 @@ from ytrix.config import load_config
 from ytrix.logging import logger
 from ytrix.models import Playlist, extract_playlist_id
 
+_VISIBILITY = ("private", "unlisted", "public")
+
+
+def _add_occurrence(client: Any, playlist_id: str, video_id: str, expected: int) -> None:
+    """Retry once only if a lost response left the requested occurrence missing."""
+    retried = False
+    while True:
+        try:
+            api.add_video_to_playlist(client, playlist_id, video_id)
+            return
+        except Exception as exc:
+            if api.classify_error(exc).category not in (
+                api.ErrorCategory.NETWORK_ERROR,
+                api.ErrorCategory.SERVER_ERROR,
+            ):
+                raise
+            items = api.get_playlist_items(client, playlist_id)
+            if sum(item.video_id == video_id for item in items) >= expected:
+                return
+            if retried:
+                raise
+            retried = True
+
 
 def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> list[str]:
     """Apply edits in order so reordering sees the updated membership.
@@ -19,20 +42,21 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> li
     Returns:
         IDs of videos that could not be added.
     """
-    # Apply metadata changes
-    if any(k in changes for k in ("title", "description", "privacy")):
-        api.update_playlist(
-            client,
-            new_pl.id,
-            title=new_pl.title if "title" in changes else None,
-            description=new_pl.description if "description" in changes else None,
-            privacy=new_pl.privacy if "privacy" in changes else None,
-        )
+    metadata = {k: changes[k]["new"] for k in ("title", "description", "privacy") if k in changes}
+    expose = "privacy" in changes and _VISIBILITY.index(new_pl.privacy) > _VISIBILITY.index(
+        changes["privacy"]["old"]
+    )
+    if metadata and not expose:
+        api.update_playlist(client, new_pl.id, **metadata)
 
+    wanted = [v.id for v in new_pl.videos]
+    additions = changes.get("videos_added", [])
+    counts = Counter(wanted) - Counter(additions)
     failed = []
-    for vid_id in changes.get("videos_added", []):
+    for vid_id in additions:
         try:
-            api.add_video_to_playlist(client, new_pl.id, vid_id)
+            _add_occurrence(client, new_pl.id, vid_id, counts[vid_id] + 1)
+            counts[vid_id] += 1
             logger.debug("Added video {}", vid_id)
         except Exception as e:
             logger.warning("Failed to add video {}: {}", vid_id, e)
@@ -45,15 +69,21 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> li
         items = api.get_playlist_items(client, new_pl.id)
         # A duplicate may already have disappeared since the diff.
         current = Counter(item.video_id for item in items)
-        wanted = Counter(v.id for v in new_pl.videos)
-        surplus = (current - wanted) & Counter(changes["videos_removed"])
+        surplus = (current - counts) & Counter(changes["videos_removed"])
         for item in reversed(items):
             if surplus[item.video_id]:
                 api.remove_video_from_playlist(client, item.item_id)
                 surplus[item.video_id] -= 1
 
     if "videos_reordered" in changes:
-        api.reorder_playlist_videos(client, new_pl.id, [v.id for v in new_pl.videos])
+        api.reorder_playlist_videos(client, new_pl.id, wanted)
+
+    if expose:
+        if "videos" in new_pl.given_fields:
+            items = api.get_playlist_items(client, new_pl.id)
+            if [item.video_id for item in items] != wanted:
+                raise ValueError("Playlist membership differs from YAML. Privacy unchanged.")
+        api.update_playlist(client, new_pl.id, **metadata)
     return []
 
 

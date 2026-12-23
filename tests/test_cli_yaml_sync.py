@@ -475,7 +475,7 @@ def test_import_reports_videos_that_could_not_be_added(
     youtube.playlists().list().execute.return_value = {"items": [sample_playlist_data]}
     if replace:
         youtube.playlistItems().list().execute.return_value = _items("keep")
-    with patch("ytrix.api.add_video_to_playlist", side_effect=ValueError("rejected")):
+    with patch("ytrix.api.add_video_to_playlist_raw", side_effect=ValueError("rejected")):
         YtrixCLI(json_output=as_json).yaml2mlists(str(path))
     out = capsys.readouterr().out
     if as_json:
@@ -597,3 +597,143 @@ def test_dry_run_shows_requested_order(
     youtube.playlistItems().list().execute.return_value = _items("A", "B")
     YtrixCLI().yaml2mlists(str(path), dry_run=True)
     assert "video_order: ['C', 'A']" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("before", "after", "operations"),
+    [
+        ("private", "unlisted", ["insert", "delete", "update"]),
+        ("unlisted", "public", ["insert", "delete", "update"]),
+        ("public", "private", ["update", "insert", "delete"]),
+    ],
+)
+def test_import_privacy_order(
+    youtube: MagicMock,
+    tmp_path: Path,
+    sample_playlist_data: dict,
+    before: str,
+    after: str,
+    operations: list[str],
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text(f"playlists: [{{id: PL123abc, privacy: {after}, videos: [{{id: new}}]}}]")
+    sample_playlist_data["status"]["privacyStatus"] = before
+    youtube.playlistItems().list().execute.side_effect = [
+        _items("old"),
+        _items("old", "new"),
+        _items("new"),
+    ]
+    youtube.reset_mock()
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlists(str(path))
+    assert result["playlists"][0]["applied"]
+    assert [
+        name.split(".")[-1]
+        for name, _, _ in youtube.mock_calls
+        if name.endswith((".insert", ".delete", ".update"))
+    ] == operations
+    assert youtube.playlists().update.call_args.kwargs["body"]["status"]["privacyStatus"] == after
+
+
+def test_failed_replacement_preserves_private_playlist(
+    youtube: MagicMock, tmp_path: Path, sample_playlist_data: dict, bad_request_error: Exception
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, privacy: public, videos: [{id: new}]}]")
+    sample_playlist_data["status"]["privacyStatus"] = "private"
+    items = youtube.playlistItems()
+    items.list().execute.return_value = _items("unlisted")
+    items.insert().execute.side_effect = bad_request_error
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    assert result["playlists"][0]["applied"] is False
+    items.delete.assert_not_called()
+    youtube.playlists().update.assert_not_called()
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("timeout", [True, False])
+@pytest.mark.parametrize("additions", [1, 2])
+def test_import_reconciles_ambiguous_additions(
+    youtube: MagicMock,
+    tmp_path: Path,
+    server_error: Exception,
+    committed: bool,
+    timeout: bool,
+    additions: int,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    path = tmp_path / "edit.yaml"
+    videos = [{"id": "A"} for _ in range(1 + additions)]
+    path.write_text(yaml.safe_dump({"playlists": [{"id": "PL123abc", "videos": videos}]}))
+    items = youtube.playlistItems()
+    membership = ["A"]
+    execute = items.insert().execute
+
+    def insert() -> dict[str, str]:
+        if execute.call_count == additions:
+            if committed:
+                membership.append("A")
+            raise TimeoutError() if timeout else server_error
+        membership.append("A")
+        return {"id": "item-A"}
+
+    items.list().execute.side_effect = lambda: _items(*membership)
+    execute.side_effect = insert
+    with patch("ytrix.api.time.sleep"):
+        result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    assert json.loads(capsys.readouterr().out) == result
+    assert result["playlists"][0]["applied"]
+    assert membership == ["A"] * (1 + additions)
+    assert items.list().execute.call_count == 2
+    assert execute.call_count == (additions if committed else additions + 1)
+
+
+@pytest.mark.parametrize("read_fails", [False, True])
+def test_import_stops_after_unconfirmed_retry(
+    youtube: MagicMock, tmp_path: Path, read_fails: bool
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, videos: [{id: A}]}]")
+    items = youtube.playlistItems()
+    items.list().execute.side_effect = [
+        _items("old"),
+        TimeoutError() if read_fails else _items("old"),
+        _items("old"),
+    ]
+    items.insert().execute.side_effect = TimeoutError()
+    with patch("ytrix.api.time.sleep"):
+        result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    assert result["playlists"][0]["videos_failed"] == ["A"]
+    assert items.insert().execute.call_count == (1 if read_fails else 2)
+    items.delete.assert_not_called()
+
+
+def test_import_checks_membership_before_exposing_playlist(
+    youtube: MagicMock, tmp_path: Path, sample_playlist_data: dict
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, privacy: public, videos: []}]")
+    sample_playlist_data["status"]["privacyStatus"] = "private"
+    items = youtube.playlistItems()
+    items.list().execute.side_effect = [_items("old"), _items("old"), _items("unexpected")]
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    items.delete.assert_called_once_with(id="item-old")
+    youtube.playlists().update.assert_not_called()
+    assert "membership" in result["playlists"][0]["error"]
+
+
+def test_import_privacy_without_videos_preserves_membership(
+    youtube: MagicMock, tmp_path: Path, sample_playlist_data: dict
+) -> None:
+    path = tmp_path / "edit.yaml"
+    path.write_text("playlists: [{id: PL123abc, title: Shared, privacy: unlisted}]")
+    sample_playlist_data["status"]["privacyStatus"] = "private"
+    items = youtube.playlistItems()
+    items.list().execute.return_value = _items("keep")
+    items.reset_mock()
+    result = YtrixCLI(json_output=True, throttle=0).yaml2mlist(str(path))
+    assert result["playlists"][0]["applied"]
+    body = youtube.playlists().update.call_args.kwargs["body"]
+    assert body["snippet"]["title"] == "Shared"
+    assert body["status"]["privacyStatus"] == "unlisted"
+    items.delete.assert_not_called()
+    items.insert.assert_not_called()

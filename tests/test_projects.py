@@ -29,17 +29,31 @@ def reset_manager_between_tests() -> Generator[None, None, None]:
 class TestApiProxy:
     """Tests for API proxy configuration."""
 
+    def test_api_proxy_keeps_credentials_out_of_url(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import httplib2
+
+        monkeypatch.setenv("WEBSHARE_PROXY_USER", "testuser")
+        monkeypatch.setenv("WEBSHARE_PROXY_PASS", "fake_pass#3")
+        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
+        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
+        monkeypatch.setenv("no_proxy", "")
+        with patch("httplib2.proxy_info_from_url", wraps=httplib2.proxy_info_from_url) as parse:
+            proxy = _create_proxied_http().proxy_info
+        parse.assert_called_once_with("http://proxy.example.com:8080")
+        assert proxy.proxy_user == "testuser"
+        assert proxy.proxy_pass == "fake_pass#3"
+
     def test_proxy_exclusion_stops_before_direct_connection(self, monkeypatch) -> None:
         monkeypatch.setenv("no_proxy", ".googleapis.com")
         with (
-            patch("ytrix.projects.get_proxy_url", return_value="http://proxy.example.com:8080"),
+            patch("ytrix.projects.get_proxy_settings", return_value=("proxy", "8080", "u", "p")),
             pytest.raises(RuntimeError, match="proxy"),
         ):
             _create_proxied_http()
 
     def test_unusable_proxy_blocks_direct_connection(self) -> None:
         with (
-            patch("ytrix.projects.get_proxy_url", return_value="http://proxy.example.com:8080"),
+            patch("ytrix.projects.get_proxy_settings", return_value=("proxy", "8080", "u", "p")),
             patch("httplib2.socks", None),
             pytest.raises(RuntimeError, match="proxy"),
         ):

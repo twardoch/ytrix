@@ -840,12 +840,14 @@ def test_unrecognized_http_error_without_details(content: bytes) -> None:
     assert not error.retryable and "Conflict" in error.message
 
 
-def test_create_playlist_exhausts_retries(mock_youtube_client, server_error, capsys) -> None:
+def test_create_playlist_exhausts_rate_limit_retries(
+    mock_youtube_client: MagicMock, rate_limit_error: HttpError, capsys: pytest.CaptureFixture[str]
+) -> None:
     execute = mock_youtube_client.playlists().insert().execute
-    execute.side_effect = server_error
+    execute.side_effect = rate_limit_error
     with patch("ytrix.api.time.sleep") as sleep, pytest.raises(HttpError) as raised:
         create_playlist(mock_youtube_client, "New")
-    assert raised.value is server_error
+    assert raised.value is rate_limit_error
     assert execute.call_count == 10 and sleep.call_count == 9
     stderr = " ".join(capsys.readouterr().err.split())
     assert "Retry 1 (create_playlist)" in stderr
@@ -875,3 +877,27 @@ def test_reorder_across_pages_skips_unknown_video(mock_youtube_client) -> None:
             },
         },
     )
+
+
+@pytest.mark.parametrize(
+    ("write", "resource", "args"),
+    [
+        (create_playlist, "playlists", ("New",)),
+        (add_video_to_playlist, "playlistItems", ("PL1", "vid")),
+    ],
+)
+@pytest.mark.parametrize("timeout", [True, False])
+def test_insert_does_not_retry_uncertain_result(
+    mock_youtube_client: MagicMock,
+    server_error: HttpError,
+    timeout: bool,
+    write: Callable[..., str],
+    resource: str,
+    args: tuple[str, ...],
+) -> None:
+    execute = getattr(mock_youtube_client, resource)().insert().execute
+    exc = TimeoutError() if timeout else server_error
+    execute.side_effect = [exc, {"id": "duplicate"}]
+    with patch("ytrix.api.time.sleep"), pytest.raises(type(exc)):
+        write(mock_youtube_client, *args)
+    execute.assert_called_once_with()

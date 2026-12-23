@@ -24,13 +24,27 @@ from ytrix.journal import (
     update_task,
 )
 from ytrix.logging import logger
-from ytrix.models import Playlist, playlist_url
+from ytrix.models import InvalidPlaylistError, Playlist, extract_playlist_id, playlist_url
 from ytrix.projects import get_project_manager
 from ytrix.quota import (
     QuotaEstimate,
     can_afford_operation,
     format_quota_warning,
 )
+
+
+def _video_rejected(error: api.APIError) -> bool:
+    """Only skip errors that identify the video, never a playlist or credentials."""
+    if error.status_code == 400:
+        return error.reason in (
+            "invalidVideoId",
+            "videoAlreadyInPlaylist",
+            "videoAlreadyExists",
+        ) or (
+            error.reason in ("duplicate", "invalidValue", "invalid")
+            and error.location in ("videoId", "resourceId.videoId", "snippet.resourceId.videoId")
+        )
+    return error.status_code == 404 and error.reason == "videoNotFound"
 
 
 class BatchCLI(BaseCLI):
@@ -130,7 +144,12 @@ class BatchCLI(BaseCLI):
         return None
 
     def plists2mlists(
-        self, file_path: str, dry_run: bool = False, resume: bool = False
+        self,
+        file_path: str,
+        dry_run: bool = False,
+        resume: bool = False,
+        *,
+        retry_uncertain: bool = False,
     ) -> dict[str, Any] | None:
         """Batch copy playlists one-to-one with deduplication and journaling.
 
@@ -147,6 +166,7 @@ class BatchCLI(BaseCLI):
             file_path: Text file with playlist URLs/IDs (one per line)
             dry_run: Preview operations without making changes
             resume: Continue from previous journal (for quota limit recovery)
+            retry_uncertain: Retry uncertain creations after checking the original account
 
         Example:
             ytrix plists2mlists playlists.txt --dry-run
@@ -155,8 +175,17 @@ class BatchCLI(BaseCLI):
         """
         config = load_config()
 
-        journal, source_playlists = self._prepare_batch(config, Path(file_path), resume, dry_run)
-        pending_tasks = get_pending_tasks(journal)
+        try:
+            journal, source_playlists, input_errors = self._prepare_batch(
+                config, Path(file_path), resume, dry_run
+            )
+        except InvalidPlaylistError as error:
+            return self._fail(str(error))
+        if not self._json:
+            for message in input_errors:
+                console.print(message, style="red", markup=False)
+        available = {p.id for p in source_playlists}
+        pending_tasks = [t for t in get_pending_tasks(journal) if t.source_playlist_id in available]
         estimate = self._batch_quota(config, pending_tasks, source_playlists)
 
         if dry_run:
@@ -165,6 +194,7 @@ class BatchCLI(BaseCLI):
                 return self._output(
                     {
                         "dry_run": True,
+                        "input_errors": input_errors,
                         "batch_id": journal.batch_id,
                         "summary": summary,
                         "quota_estimate": estimate.breakdown(),
@@ -176,7 +206,8 @@ class BatchCLI(BaseCLI):
             console.print(f"  Will skip: {summary['skipped']} (already exist)")
             return None
 
-        self._execute_batch(config, journal, pending_tasks, source_playlists)
+        if pending_tasks:
+            self._execute_batch(config, journal, pending_tasks, source_playlists, retry_uncertain)
         summary = get_journal_summary(journal)
         skipped = [vid for task in journal.tasks for vid in task.skipped_video_ids]
         summary["videos_skipped"] = len(skipped)
@@ -198,6 +229,7 @@ class BatchCLI(BaseCLI):
             return self._output(
                 {
                     "batch_id": journal.batch_id,
+                    "input_errors": input_errors,
                     "summary": summary,
                     "tasks": [t.to_dict() for t in journal.tasks],
                 }
@@ -206,8 +238,10 @@ class BatchCLI(BaseCLI):
 
     def _prepare_batch(
         self, config: Config, path: Path, resume: bool, dry_run: bool
-    ) -> tuple[Journal, list[Playlist]]:
+    ) -> tuple[Journal, list[Playlist], list[str]]:
+        input_errors: list[str] = []
         journal = load_journal() if resume else None
+        fresh = journal is None
         if journal:
             summary = get_journal_summary(journal)
             if self._should_print:
@@ -217,58 +251,61 @@ class BatchCLI(BaseCLI):
                     f"Pending: {summary['pending']}, "
                     f"Failed: {summary['failed']}"
                 )
-            # Resuming - reload source playlists for pending tasks
-            source_playlists = []
-            for task in get_pending_tasks(journal):
+            journal.preview = dry_run
+        else:
+            if resume and self._should_print:
+                console.print("[yellow]No journal found, starting fresh[/yellow]")
+            ids: dict[str, str] = {}
+            for line in read_playlist_lines(path):
                 try:
-                    playlist = extractor.extract_playlist(task.source_playlist_id)
-                    source_playlists.append(playlist)
-                except Exception as e:
-                    logger.warning("Failed to reload {}: {}", task.source_playlist_id, e)
+                    pid = extract_playlist_id(line)
+                    ids[pid] = pid
+                except InvalidPlaylistError as error:
+                    input_errors.append(f"{line}: {error}")
+            if not ids:
+                raise InvalidPlaylistError("\n".join(input_errors))
+            journal = create_journal(list(ids.items()), preview=dry_run)
 
-            return journal, source_playlists
-
-        if resume and self._should_print:
-            console.print("[yellow]No journal found, starting fresh[/yellow]")
-
-        lines = dict.fromkeys(read_playlist_lines(path))
-
-        if self._should_print:
-            console.print(f"[blue]Extracting {len(lines)} source playlists...[/blue]")
-
-        sources: dict[str, Playlist] = {}
-        for line in lines:
+        sources: list[Playlist] = []
+        unmatched: list[Playlist] = []
+        for task in get_pending_tasks(journal):
+            pid = task.source_playlist_id
             try:
-                playlist = extractor.extract_playlist(line)
-                if playlist.id in sources:
-                    continue
-                sources[playlist.id] = playlist
-                if self._should_print:
-                    console.print(f"  {playlist.title}: {len(playlist.videos)} videos")
-            except Exception as e:
-                if self._should_print:
-                    console.print(f"[yellow]Skipped {line}: {e}[/yellow]")
+                source = extractor.extract_playlist(pid)
+            except Exception as error:
+                if not self._json:
+                    console.print(f"Failed to extract {pid}: {error}", style="red", markup=False)
+                if fresh:
+                    update_task(journal, pid, status=TaskStatus.FAILED, error=str(error))
+                continue
+            sources.append(source)
+            if self._should_print:
+                console.print(f"  {source.title}: {len(source.videos)} videos")
+            if (
+                task.match_type is None
+                and not task.target_playlist_id
+                and not task.create_started
+                and task.status != TaskStatus.IN_PROGRESS
+            ):
+                task.source_title = source.title
+                task.error = None
+                unmatched.append(source)
 
-        source_playlists = list(sources.values())
-        if not source_playlists:
-            raise ValueError("No valid playlists found")
-
-        journal = create_journal([(p.id, p.title) for p in source_playlists], preview=dry_run)
-        if not self._json:
-            console.print("[blue]Loading target channel playlists for deduplication...[/blue]")
-        targets = load_target_playlists_with_videos(config.channel_id)
-        matches = analyze_batch_deduplication(source_playlists, targets)
-        for source in source_playlists:
-            result = matches.get(source.id)
-            if result and result.match_type in (MatchType.EXACT, MatchType.PARTIAL):
+        if unmatched:
+            if self._should_print:
+                console.print("[blue]Loading target channel playlists for deduplication...[/blue]")
+            targets = load_target_playlists_with_videos(config.channel_id)
+            for pid, result in analyze_batch_deduplication(unmatched, targets).items():
                 update_task(
                     journal,
-                    source.id,
-                    status=TaskStatus.SKIPPED if result.match_type == MatchType.EXACT else None,
+                    pid,
+                    status=TaskStatus.SKIPPED
+                    if result.match_type == MatchType.EXACT
+                    else TaskStatus.PENDING,
                     match_type=result.match_type.value,
                     match_playlist_id=result.target_playlist.id if result.target_playlist else None,
                 )
-        return journal, source_playlists
+        return journal, sources, input_errors
 
     def _batch_quota(
         self, config: Config, pending_tasks: list[Task], source_playlists: list[Playlist]
@@ -333,6 +370,7 @@ class BatchCLI(BaseCLI):
         journal: Journal,
         pending_tasks: list[Task],
         source_playlists: list[Playlist],
+        retry_uncertain: bool,
     ) -> None:
         self._batch_client = self._get_youtube_client(config)
         assert self._manager is not None
@@ -340,13 +378,11 @@ class BatchCLI(BaseCLI):
         handler = BatchOperationHandler(max_consecutive_errors=3)
 
         for task in pending_tasks:
-            source = source_by_id.get(task.source_playlist_id)
-            if source is None:
-                continue
+            source = source_by_id[task.source_playlist_id]
 
             switches_left = len(config.get_project_names())
             while True:
-                error = self._copy_batch_playlist(journal, source, task)
+                error = self._copy_batch_playlist(journal, source, task, retry_uncertain)
                 if error is None:
                     update_task(journal, source.id, status=TaskStatus.COMPLETED)
                     handler.on_success()
@@ -408,7 +444,7 @@ class BatchCLI(BaseCLI):
         return True
 
     def _copy_batch_playlist(
-        self, journal: Journal, source: Playlist, task: Task
+        self, journal: Journal, source: Playlist, task: Task, retry_uncertain: bool
     ) -> Exception | None:
         """Return remote errors for rotation. Local checkpoint failures must abort immediately."""
         partial = task.match_type == "partial"
@@ -416,19 +452,22 @@ class BatchCLI(BaseCLI):
         existing: Counter[str] = Counter()
         task.error = task.error_category = None
         if target_id is None:
-            if task.create_started or task.status == TaskStatus.IN_PROGRESS:
+            if retry_uncertain is not True and (
+                task.create_started or task.status == TaskStatus.IN_PROGRESS
+            ):
                 task.create_started = True
                 try:
                     owned = api.list_my_playlists(self._batch_client)
                 except Exception as error:
                     return error
                 urls = [playlist_url(p.id) for p in owned if p.title == task.source_title]
-                if urls:
-                    return ValueError(
-                        f"Check {' '.join(urls)} before retrying. "
-                        "If it is a stray copy, delete it and resume, or remove the source "
-                        "from the input and start a fresh batch."
-                    )
+                matches = " ".join(urls) or "No matching title visible."
+                return ValueError(
+                    f"Creation uncertain for {task.source_title}. {matches} "
+                    "Check the original account, including renamed playlists. "
+                    "Only after confirming no unwanted copy remains, use "
+                    "--resume --retry-uncertain to create a new copy."
+                )
 
             task.source_title = source.title
             task.create_started = True
@@ -464,11 +503,7 @@ class BatchCLI(BaseCLI):
                 try:
                     api.add_video_to_playlist_raw(self._batch_client, target_id, video.id)
                 except Exception as error:
-                    if classify_error(error).category not in (
-                        api.ErrorCategory.NOT_FOUND,
-                        api.ErrorCategory.PERMISSION_DENIED,
-                        api.ErrorCategory.INVALID_REQUEST,
-                    ):
+                    if not _video_rejected(classify_error(error)):
                         return error
                     logger.warning("Skipped video {}: {}", video.id, error)
                     skipped.add(video.id)

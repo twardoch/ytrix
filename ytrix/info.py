@@ -19,6 +19,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
+from urllib.parse import quote
 
 import yaml
 from dotenv import load_dotenv
@@ -81,8 +82,8 @@ class YtdlpLogger:
 load_dotenv()
 
 
-def get_proxy_url() -> str | None:
-    """Build rotating proxy URL from environment variables.
+def get_proxy_settings() -> tuple[str, str, str, str] | None:
+    """Read the rotating proxy settings for API and yt-dlp requests.
 
     Expects these env vars for Webshare rotating proxies:
         WEBSHARE_PROXY_USER: Username (e.g., "your-username-rotate")
@@ -91,22 +92,31 @@ def get_proxy_url() -> str | None:
         WEBSHARE_PROXY_PORT: Port (e.g., "80")
 
     Returns:
-        Proxy URL like "http://user:pass@host:port" or None if not configured.
+        Host, port, user and password or None if not configured.
     """
     user = os.getenv("WEBSHARE_PROXY_USER")
     password = os.getenv("WEBSHARE_PROXY_PASS")
     host = os.getenv("WEBSHARE_DOMAIN_NAME")
     port = os.getenv("WEBSHARE_PROXY_PORT")
 
-    if not all([user, password, host, port]):
+    if user and password and host and port:
+        return host, port, user, password
+    return None
+
+
+def get_proxy_url() -> str | None:
+    """Build the encoded proxy URL required by yt-dlp."""
+    settings = get_proxy_settings()
+    if not settings:
         return None
+    host, port, user, password = settings
+    # urllib3 can echo the entire proxy URL for an out-of-range port.
+    if not port.isascii() or not port.isdecimal() or not 1 <= int(port) <= 65535:
+        raise ValueError("WEBSHARE_PROXY_PORT must be a port number from 1 to 65535")
+    return f"http://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}"
 
-    return f"http://{user}:{password}@{host}:{port}"
 
-
-# Cache proxy URL at module load
-_proxy_url: str | None = get_proxy_url()
-_proxy_enabled: bool = _proxy_url is not None
+_proxy_enabled = get_proxy_settings() is not None
 
 # Proxy timeout: if a proxy is slow, timeout and retry (gets new IP from Webshare)
 PROXY_SOCKET_TIMEOUT = 30  # seconds
@@ -317,8 +327,8 @@ def get_ytdlp_base_opts(
     if include_rate_limits:
         opts.update(get_effective_rate_limit_config().to_ytdlp_opts())
 
-    if use_proxy and _proxy_url:
-        opts["proxy"] = _proxy_url
+    if use_proxy and (proxy_url := get_proxy_url()):
+        opts["proxy"] = proxy_url
         # Set socket timeout so slow proxies fail fast and retry with new IP
         opts["socket_timeout"] = PROXY_SOCKET_TIMEOUT
         # Retry on timeout/connection errors - each retry gets a new proxy IP
@@ -1154,8 +1164,8 @@ def download_video(
             }
 
             # Only use proxy if explicitly requested
-            if use_proxy and _proxy_url:
-                opts["proxy"] = _proxy_url
+            if use_proxy and (proxy_url := get_proxy_url()):
+                opts["proxy"] = proxy_url
                 opts["socket_timeout"] = PROXY_SOCKET_TIMEOUT
                 opts["retries"] = 3
 

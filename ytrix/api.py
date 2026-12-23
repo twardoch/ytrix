@@ -16,7 +16,7 @@ from rich.panel import Panel
 from rich.text import Text
 from tenacity import (
     RetryCallState,
-    retry,
+    Retrying,
     retry_if_exception,
     stop_after_attempt,
     wait_exponential_jitter,
@@ -62,6 +62,7 @@ class APIError:
     user_action: str
     status_code: int | None = None
     reason: str | None = None
+    location: str | None = None
 
     def __str__(self) -> str:
         """Include the error category in the message."""
@@ -82,13 +83,13 @@ def classify_error(exc: BaseException) -> APIError:
         reason = exc.reason or ""
 
         # Parse error details from response
-        error_reason = None
+        error_reason = location = None
         try:
-            error_content = json.loads(exc.content.decode("utf-8"))
-            errors = error_content.get("error", {}).get("errors", [])
-            if errors:
-                error_reason = errors[0].get("reason")
-        except (json.JSONDecodeError, AttributeError):
+            match json.loads(exc.content):
+                case {"error": {"errors": [dict() as detail]}}:
+                    error_reason = detail.get("reason")
+                    location = detail.get("location")
+        except (json.JSONDecodeError, UnicodeDecodeError):
             pass
 
         # 429 Rate Limit
@@ -144,6 +145,7 @@ def classify_error(exc: BaseException) -> APIError:
                 user_action="Check input data. Video may be unavailable or restricted.",
                 status_code=status,
                 reason=error_reason,
+                location=location,
             )
 
         # 5xx Server Error
@@ -417,13 +419,12 @@ def get_throttle_delay() -> int:
     return _throttler.delay_ms
 
 
-def _is_retryable_error(exc: BaseException) -> bool:
+def _is_retryable_error(exc: BaseException, *, insert: bool = False) -> bool:
     """Check if an HTTP error is retryable using classify_error.
 
     Returns True for:
     - 429 RATE_LIMIT_EXCEEDED (per-minute rate limit, retryable)
-    - 5xx server errors (retryable)
-    - Network errors (retryable)
+    - 5xx server and network errors, except on non-idempotent inserts
 
     Returns False for:
     - 403 quotaExceeded (daily quota, NOT retryable until midnight PT)
@@ -438,6 +439,9 @@ def _is_retryable_error(exc: BaseException) -> bool:
         logger.warning("{}. {}", api_error.message, api_error.user_action)
         _throttler.increase_delay()  # Slow down future requests
     elif api_error.retryable:
+        # A lost response can hide a successful insert.
+        if insert:
+            return False
         logger.warning("{} (will retry)", api_error.message)
 
     return api_error.retryable
@@ -445,13 +449,17 @@ def _is_retryable_error(exc: BaseException) -> bool:
 
 # Retry decorator for API calls: 10 attempts, exponential backoff 2-300s with jitter
 # Increased from 5 attempts/60s max to handle sustained rate limits better
-api_retry = retry(
+_retry = Retrying(
     retry=retry_if_exception(_is_retryable_error),
     stop=stop_after_attempt(10),
     wait=wait_exponential_jitter(initial=2, max=300, jitter=5),
     before_sleep=_log_retry_attempt,
     reraise=True,
 )
+api_retry = _retry.wraps
+_insert_retry = _retry.copy(
+    retry=retry_if_exception(lambda exc: _is_retryable_error(exc, insert=True))
+).wraps
 
 
 def get_credentials(config: Config) -> Credentials:
@@ -479,7 +487,7 @@ def create_playlist_raw(
     return playlist_id
 
 
-@api_retry
+@_insert_retry
 def create_playlist(
     client: Resource, title: str, description: str = "", privacy: str = "public"
 ) -> str:
@@ -532,7 +540,7 @@ def add_video_to_playlist_raw(client: Resource, playlist_id: str, video_id: str)
     return item_id
 
 
-@api_retry
+@_insert_retry
 def add_video_to_playlist(client: Resource, playlist_id: str, video_id: str) -> str:
     """Add video to playlist and return playlistItem ID. (50 quota units)."""
     return add_video_to_playlist_raw(client, playlist_id, video_id)

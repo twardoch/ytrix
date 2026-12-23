@@ -20,7 +20,6 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, TypedDict
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 from google.oauth2.credentials import Credentials
@@ -34,7 +33,7 @@ from ytrix.config import (
     get_token_path,
     write_json_atomic,
 )
-from ytrix.info import get_proxy_url
+from ytrix.info import get_proxy_settings
 from ytrix.logging import logger
 from ytrix.quota import DAILY_QUOTA_LIMIT
 
@@ -47,25 +46,23 @@ def _create_proxied_http() -> Any:
     """
     import httplib2
 
-    proxy_url = get_proxy_url()
-    if not proxy_url:
+    settings = get_proxy_settings()
+    if not settings:
         return httplib2.Http(timeout=60)
 
-    proxy_info = httplib2.proxy_info_from_url(proxy_url)
+    host, port, user, password = settings
+    # Keep credentials out of URL parsing errors while respecting no_proxy.
+    proxy_info = httplib2.proxy_info_from_url(f"http://{host}:{port}")
     is_usable: Callable[[], bool | None] = proxy_info.isgood
     applies_to: Callable[[str], bool] = proxy_info.applies_to
     if not is_usable() or not applies_to("youtube.googleapis.com"):
         raise RuntimeError("Cannot use configured API proxy. Check PySocks and no_proxy settings.")
 
-    # Parse for logging only
-    parsed = urlparse(proxy_url)
-    logger.info(
-        "API proxy enabled: {}:{} (rotating IPs)",
-        parsed.hostname,
-        parsed.port,
-    )
-
-    return httplib2.Http(proxy_info=proxy_info, timeout=60)
+    logger.info("API proxy enabled: {}:{} (rotating IPs)", host, port)
+    http = httplib2.Http(proxy_info=proxy_info, timeout=60)
+    http.proxy_info.proxy_user = user
+    http.proxy_info.proxy_pass = password
+    return http
 
 
 def build_youtube_client(credentials: Credentials) -> Resource:
@@ -477,7 +474,7 @@ class ProjectManager:
         Raises:
             ValueError: If no matching project found.
         """
-        if force_project:
+        if force_project is not None:
             self.select_project(force_project)
             return self.current_project
 
@@ -492,7 +489,7 @@ class ProjectManager:
         candidates = list(self.config.projects) if self.config.projects else []
 
         # Filter by quota_group
-        if quota_group:
+        if quota_group is not None:
             candidates = [p for p in candidates if p.quota_group == quota_group]
 
         # Filter by environment
@@ -503,7 +500,7 @@ class ProjectManager:
 
         if not candidates:
             filters = []
-            if quota_group:
+            if quota_group is not None:
                 filters.append(f"quota_group='{quota_group}'")
             if environment:
                 filters.append(f"environment='{environment}'")

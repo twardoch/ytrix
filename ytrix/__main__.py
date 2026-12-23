@@ -3,9 +3,10 @@
 
 import re
 import sys
-from inspect import signature
+from inspect import getmembers, isfunction
 
 import fire
+from fire import core, decorators, inspectutils
 
 from ytrix.cli.batch import BatchCLI
 from ytrix.cli.copying import CopyingCLI
@@ -32,51 +33,101 @@ class YtrixCLI(
     """
 
 
-def _is_command(arg: str) -> bool:
-    return arg[:1].isalpha() and callable(getattr(YtrixCLI, arg.replace("-", "_"), None))
+# Fire has no public way to check arguments before it runs a command, so this uses its
+# internals; pyproject.toml limits the Fire version for that reason.
+def _boolean(value: str) -> bool:
+    if value.lower() not in ("true", "false", "0", "1"):
+        print("Expected a boolean value (true, false, 0 or 1)", file=sys.stderr)
+        raise SystemExit(2)
+    return value.lower() in ("true", "1")
+
+
+# Keep IDs such as 1e5 and project names such as None out of Fire's literal parser.
+_commands = {name: fn for name, fn in getmembers(YtrixCLI, isfunction) if not name.startswith("_")}
+_parsers = {str: str, str | None: str, bool: _boolean, bool | None: _boolean}
+_specs = {}
+for _name, _fn in {"": YtrixCLI, **_commands}.items():
+    _spec = inspectutils.GetFullArgSpec(_fn)
+    _spec.args = [k for k in _spec.args if k != "self"]
+    _specs[_name] = _spec
+    decorators.SetParseFns(
+        **{key: _parsers[t] for key, t in _spec.annotations.items() if t in _parsers}
+    )(_fn)
+
+
+def _boolean_option(flag: str, command: str) -> bool:
+    """Resolve short options on the constructor before trying the command."""
+    for spec in (_specs[""], _specs[command]):
+        keywords, _, _ = core._ParseKeywordArgs([flag + "="], spec)
+        if keywords:
+            return spec.annotations[next(iter(keywords))] in (bool, bool | None)
+    return False
+
+
+def _command(args: list[str]) -> str:
+    for i, arg in enumerate(args):
+        name = arg.replace("-", "_")
+        if name not in _commands:
+            continue
+        prev = args[i - 1] if i else ""
+        if core._IsFlag(prev) and "=" not in prev and not prev.lstrip("-").startswith("no"):
+            try:
+                if not _boolean_option(prev, name):
+                    continue
+            except core.FireError:
+                # A short option ambiguous here may take this token as a value.
+                continue
+        return arg
+    return ""
+
+
+def _validate(args: list[str], command: str) -> None:
+    for i, arg in enumerate(args):
+        if not core._IsFlag(arg) or "=" in arg:
+            continue
+        name = arg.lstrip("-").replace("-", "_")
+        following = args[i + 1] if i + 1 < len(args) else None
+        if name.startswith("no"):
+            key = name[2:].removeprefix("_")
+            if (_specs[""].annotations | _specs[command].annotations).get(key) not in (
+                bool,
+                bool | None,
+            ):
+                raise core.FireError(f"Unknown flag: {arg}")
+            args[i] = f"--{key}=False"
+        elif following is None or core._IsFlag(following):
+            if not _boolean_option(arg, command):
+                raise core.FireError(f"Unknown flag or missing value: {arg}")
+        elif following.replace("-", "_") == command and _boolean_option(arg, command):
+            args[i] = f"{arg}=True"
+
+    _, flags, positional = core._ParseKeywordArgs(args, _specs[""])
+    spec = _specs[command]
+    used, unused, _ = core._ParseKeywordArgs(flags, spec)
+    if unused:
+        raise core.FireError(f"Unknown flag: {unused[0]}")
+    capacity = 1 + len(set(spec.args) - used.keys()) if command else 0
+    if len(positional) > capacity:
+        raise core.FireError("Unexpected positional argument")
 
 
 def _bind_boolean_flags(args: list[str]) -> list[str]:
-    """Bind negations and reject unused flags before Fire can call a mutating command."""
-    bound, fire_args = fire.parser.SeparateFlagArgs(args.copy())
+    """Reject unconsumed arguments before Fire can call a mutating command."""
+    bound, fire_args = fire.parser.SeparateFlagArgs(args)
+    # Reserve -r for resume so a short flag cannot authorise an uncertain retry.
+    bound = [re.sub(r"^--?r(?==|$)", "--resume", arg) for arg in bound]
     parser = fire.parser.CreateParser()
     parser.allow_abbrev = False
     options = parser.parse_args(fire_args)
-    params = dict(signature(YtrixCLI).parameters)
-    command = ""
-    value_index = -1
-    for i, arg in enumerate(bound):
-        if arg in ("--help", "-h"):
+    if "-" in args or options.separator != "-":
+        parser.error("Command separators are not supported")
+    try:
+        command = _command(bound)
+        if options.help or "--help" in bound or "-h" in bound:
             return [command, "--help"] if command else ["--help"]
-        if not re.match(r"^-(?:-|[a-zA-Z])", arg):
-            if not command and i != value_index and _is_command(arg):
-                command = arg
-                params.update(signature(getattr(YtrixCLI, arg.replace("-", "_"))).parameters)
-                params.pop("self")
-            continue
-
-        flag, equals, _ = arg.partition("=")
-        key = flag.lstrip("-").replace("-", "_")
-        if len(key) == 1:
-            matches = [name for name in params if name.startswith(key)]
-            if len(matches) == 1:
-                key = matches[0]
-        if key.startswith("no") and not equals:
-            name = key[2:].removeprefix("_")
-            if name in params and params[name].annotation in (bool, bool | None):
-                bound[i] = f"--{name}=False"
-                continue
-        if key not in params:
-            print(f"Unknown or ambiguous flag: {flag}", file=sys.stderr)
-            raise SystemExit(2)
-        if not equals and i + 1 < len(bound):
-            if params[key].annotation is bool and _is_command(bound[i + 1]):
-                bound[i] = f"{arg}=True"
-            else:
-                value_index = i + 1
-
-    if options.help and command:
-        return [command, "--help"]
+        _validate(bound, command.replace("-", "_"))
+    except core.FireError as exc:
+        parser.error(str(exc))
     return [*bound, "--", *fire_args] if fire_args else bound
 
 

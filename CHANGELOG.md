@@ -7,25 +7,26 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - YAML imports preserve omitted fields and reject non-list `videos` values before editing any playlist. Only `videos: []` empties a playlist.
-- Detailed YAML exports read current membership through the API and abort on a failed read. Imports preserve order and repeated videos, and defer removals if an addition fails.
+- Detailed YAML exports read current membership through the API and abort on a failed read. Imports check uncertain inserts before retrying, restrict visibility first and widen it only after successful edits. Failed additions prevent removals.
 - A single named project works on its own. If `[oauth]` is also present, it remains the default and its usage is kept separate.
 - A failed quota save warns without repeating successful writes. Quota state and batch journals are replaced atomically. Corrupt journals block replacement.
-- Global flags before a command work: `ytrix --json-output ls` used to print help, because Fire read `ls` as the value of the flag. The same applied to `--verbose` and `--quiet`.
+- Options work before the command and global short flags retain priority. Project names, groups, IDs, titles and paths keep their spelling. Stray separators and surplus arguments stop execution before writes.
 - `--json-output` prints exactly one JSON document to stdout. Results were printed twice, and `gcp_clone` and `projects_add` mixed in human-readable text.
 - `plists2mlists` copies each source once, resumes missing video occurrences, reports skipped IDs and keeps unfinished tasks. Dry runs preserve the journal.
-- Resume shows matching playlist links for uncertain creations so you can check them before retrying.
+- Batch copies retain initial extraction and playlist access failures, report invalid lines and finish interrupted matching. Only explicit video rejections are skipped.
+- Copy commands avoid replaying uncertain writes. Batch resume lists matching titles and requires `--retry-uncertain` after you check the original account. Run `journal_status --clear` only when all work is resolved.
 - Batch retries use the new client, respect the switch limit and skip exhausted or cooling projects.
-- `gcp_clone` and `gcp_init` list failed steps and successful resources in JSON. Partial setup returns `success: false`.
+- `gcp_clone` and `gcp_init` list failed steps and successful resources in JSON. Malformed responses count as failures. A project name containing `firebase-adminsdk` no longer hides custom service accounts.
 - Indented comments in playlist files are ignored, and parallel extraction reports every failed video.
 - `projects` and `quota_status --all-projects` show real usage. API calls were never counted per project; list calls and position updates were not counted at all.
-- `config` shows the active token path, hides nested and multiline credentials and proxy passwords, and withholds invalid TOML.
+- `config` shows the active token path, hides nested and multiline credentials and proxy passwords, and withholds invalid TOML. Password aliases, proxy URL characters and invalid settings no longer expose credentials in output or parse errors.
 - `projects_add` validates the complete UTF-8 configuration before replacing it privately. Inline project arrays are left untouched.
-- Named projects, including `default`, have separate tokens. Changing the OAuth client ID triggers sign-in. Existing tokens become owner-only on load and replacements are atomic.
+- Named projects, including `default`, have separate tokens. Client ID changes and insufficient stored scopes trigger sign-in. Bare `projects_auth` follows API account selection and `projects_auth NAME` requests fresh consent. Existing tokens become owner-only on load and replacements are atomic.
 - OAuth prompts go to stderr. JSON output includes saved usage for `quota_status --all-projects` and URL entries for `ls --urls`.
 - If the `WEBSHARE_*` variables are set, YouTube API calls now really go through that proxy, for legacy and named projects alike, and stop if it is unusable. They used to connect directly without saying so.
 - The CLI starts on systems without a timezone database.
 - `--no-dedup` and `--nodedup` request a new copy. Unknown flags stop commands before playlist changes. The guide now explains the inclusive 75% threshold and matches with extra target videos.
-- CI and publishing verify the installed wheel outside the checkout. Publishing checks the version against the local tag before pushing.
+- CI and publishing verify the installed wheel outside the checkout. Publishing requires a clean checkout matching upstream and verifies the release tag against the tested commit before building.
 - `plist2mlist --dry-run` works without a config file.
 - `plist2info --video` recognises already downloaded videos whose titles contain dots.
 - Transcripts and `playlist.yaml` include the upload date.
@@ -33,7 +34,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- The CLI is split into command groups in `ytrix/cli/`; `ytrix.__main__` only assembles them. Commands and options are unchanged.
+- The CLI is split into command groups in `ytrix/cli/`; `ytrix.__main__` only assembles them. Existing command names are unchanged.
 - OAuth loading is shared in `ytrix/auth.py`, and token files are created with mode `0600`.
 - hatch-vcs writes the version to the gitignored `ytrix/__version__.py` (was `_version.py`).
 - Development dependencies are a dependency group: use `uv sync` instead of `pip install -e ".[dev]"`.

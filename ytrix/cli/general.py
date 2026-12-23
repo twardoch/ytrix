@@ -16,7 +16,7 @@ from ytrix.projects import get_project_manager
 
 def _mask_config(value: Any, key: str = "") -> Any:
     """Redact credential fields and URLs with embedded credentials at any depth."""
-    if re.search("secret|password|token|key", key, re.IGNORECASE):
+    if re.search("secret|pass|token|key|credential", key, re.IGNORECASE):
         return "<hidden>"
     if isinstance(value, dict):
         return {name: _mask_config(item, name) for name, item in value.items()}
@@ -96,9 +96,9 @@ class GeneralCLI(BaseCLI):
         if not data.get("projects"):
             return get_token_path()
         config = Config.model_validate(data)
-        if self._project:
+        if self._project is not None:
             return get_token_path(config.get_project(self._project).name)
-        if self._quota_group:
+        if self._quota_group is not None:
             return get_token_path(
                 get_project_manager(config).matching_project(self._quota_group).name
             )

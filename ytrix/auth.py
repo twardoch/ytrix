@@ -14,13 +14,19 @@ from ytrix.config import OAuthConfig, ProjectConfig, write_text_atomic
 SCOPES = ["https://www.googleapis.com/auth/youtube"]
 
 
-def load_credentials(token_path: Path, oauth: OAuthConfig | ProjectConfig | None) -> Credentials:
+def load_credentials(
+    token_path: Path, oauth: OAuthConfig | ProjectConfig | None, *, force: bool = False
+) -> Credentials:
     """Reuse a valid token, refresh it, or authorize a new one locally."""
     creds: Credentials | None = None
-    if token_path.exists():
+    if not force and token_path.exists():
         token_path.chmod(0o600)
         info = json.loads(token_path.read_text(encoding="utf-8"))
-        if oauth is None or info.get("client_id") == oauth.client_id:
+        scopes = info.get("scopes", SCOPES)
+        if isinstance(scopes, str):
+            scopes = scopes.split()
+        same_client = oauth is None or info.get("client_id") == oauth.client_id
+        if same_client and isinstance(scopes, list) and set(SCOPES).issubset(scopes):
             creds = Credentials.from_authorized_user_info(info, SCOPES)
             if creds.valid:
                 return creds
@@ -43,7 +49,7 @@ def load_credentials(token_path: Path, oauth: OAuthConfig | ProjectConfig | None
         }
         flow = InstalledAppFlow.from_client_config(client_config, SCOPES)
         with redirect_stdout(sys.stderr):
-            creds = flow.run_local_server(port=0)
+            creds = flow.run_local_server(port=0, **({"prompt": "consent"} if force else {}))
         if creds is None:
             project = f" for project '{oauth.name}'" if isinstance(oauth, ProjectConfig) else ""
             raise RuntimeError(f"Failed to obtain credentials{project}")

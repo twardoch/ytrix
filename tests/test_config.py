@@ -1,7 +1,6 @@
 """Tests for ytrix.config."""
 # this_file: tests/test_config.py
 
-import tomllib
 from pathlib import Path
 from unittest.mock import patch
 
@@ -30,8 +29,9 @@ class TestOAuthConfig:
 
     def test_missing_client_id_raises(self) -> None:
         """OAuthConfig requires client_id."""
-        with pytest.raises(ValueError):
+        with pytest.raises(ValueError) as error:
             OAuthConfig(client_secret="test-secret")  # type: ignore[call-arg]
+        assert "test-secret" not in str(error.value)
 
     def test_missing_client_secret_raises(self) -> None:
         """OAuthConfig requires client_secret."""
@@ -99,6 +99,21 @@ class TestGetTokenPath:
 class TestLoadConfig:
     """Tests for load_config function."""
 
+    def test_toml_error_does_not_echo_input(self) -> None:
+        (get_config_dir() / "config.toml").write_text("[private-value]\n[private-value]")
+        with pytest.raises(ValueError) as error:
+            load_config()
+        assert "private-value" not in str(error.value)
+
+    def test_load_config_omits_raw_validation_data(self) -> None:
+        (get_config_dir() / "config.toml").write_text(
+            'channel_id = "UC123"\n[oauth]\nclient_secret = "private-value"'
+        )
+        with pytest.raises(ValueError, match="oauth.client_id") as error:
+            load_config()
+        assert not hasattr(error.value, "errors")
+        assert "private-value" not in str(error.value)
+
     def test_loads_valid_config(self, tmp_path: Path) -> None:
         """Loads config from TOML file."""
         config_dir = tmp_path / ".ytrix"
@@ -140,7 +155,7 @@ client_secret = "test-client-secret"
 
         with (
             patch("ytrix.config.Path.home", return_value=tmp_path),
-            pytest.raises(tomllib.TOMLDecodeError),
+            pytest.raises(ValueError, match="Cannot parse config.toml"),
         ):
             load_config()
 

@@ -29,7 +29,7 @@ Coverage must stay at or above the `fail_under` threshold in `pyproject.toml`.
 
 The version comes from git tags through hatch-vcs. It is written to `ytrix/__version__.py` at build time; that file is gitignored, so never edit or commit it.
 
-`./publish.sh` runs the checks, tags the next version locally with `gitnextver` and builds from that tag. It commits everything pending, so start from a clean `main`.
+Start on a clean `main` tracking `origin/main`. Commit and push your work first. `./publish.sh` fetches the branch and tags, then checks that HEAD matches its upstream. After the tests pass, `gitnextver` tags the existing commit locally without pulling, committing or pushing. The build starts only if both HEAD and the reported tag point to the tested commit.
 
 Before pushing the branch and tag, the script installs the wheel in a temporary environment outside the checkout. It compares the installed package and CLI versions with the tag and checks the setup guide, typing marker, licence file and metadata. A failed check leaves the tag local. A successful push is followed by GitHub release creation and upload to PyPI.
 

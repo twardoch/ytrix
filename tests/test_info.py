@@ -995,20 +995,44 @@ class TestGetProxyUrl:
 
     def test_proxy_included_in_ytdlp_opts_when_configured(self) -> None:
         """Proxy is added to yt-dlp options when configured."""
-        # Mock the module-level _proxy_url variable
-        with patch.object(info, "_proxy_url", "http://user:pass@proxy.example.com:8080"):
+        with patch.object(
+            info, "get_proxy_url", return_value="http://user:pass@proxy.example.com:8080"
+        ):
             opts = info.get_ytdlp_base_opts(use_proxy=True)
             assert opts.get("proxy") == "http://user:pass@proxy.example.com:8080"
 
+    def test_proxy_quotes_credentials(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("WEBSHARE_PROXY_USER", "name/@user")
+        monkeypatch.setenv("WEBSHARE_PROXY_PASS", "fake_pass#3:%")
+        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
+        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "8080")
+        assert (
+            info.get_proxy_url()
+            == "http://name%2F%40user:fake_pass%233%3A%25@proxy.example.com:8080"
+        )
+
+    def test_proxy_invalid_port_never_reaches_downloader(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("WEBSHARE_PROXY_USER", "name")
+        monkeypatch.setenv("WEBSHARE_PROXY_PASS", "fake_pass#3")
+        monkeypatch.setenv("WEBSHARE_DOMAIN_NAME", "proxy.example.com")
+        monkeypatch.setenv("WEBSHARE_PROXY_PORT", "99999")
+        with pytest.raises(ValueError, match="WEBSHARE_PROXY_PORT") as error:
+            info.get_proxy_url()
+        assert "fake_pass" not in str(error.value)
+
     def test_proxy_excluded_when_use_proxy_false(self) -> None:
         """Proxy is not added when use_proxy=False."""
-        with patch.object(info, "_proxy_url", "http://user:pass@proxy.example.com:8080"):
+        with patch.object(
+            info, "get_proxy_url", return_value="http://user:pass@proxy.example.com:8080"
+        ):
             opts = info.get_ytdlp_base_opts(use_proxy=False)
             assert "proxy" not in opts
 
     def test_proxy_excluded_when_not_configured(self) -> None:
-        """Proxy is not added when _proxy_url is None."""
-        with patch.object(info, "_proxy_url", None):
+        """Proxy is not added when get_proxy_url returns None."""
+        with patch.object(info, "get_proxy_url", return_value=None):
             opts = info.get_ytdlp_base_opts(use_proxy=True)
             assert "proxy" not in opts
 
@@ -1315,7 +1339,7 @@ def test_extract_playlist_keeps_failed_video_positions(tmp_path, monkeypatch, pa
 def test_video_proxy_and_retry_exhaustion(tmp_path, monkeypatch):
     from unittest.mock import call
 
-    monkeypatch.setattr(info, "_proxy_url", "http://proxy.invalid")
+    monkeypatch.setattr(info, "get_proxy_url", lambda: "http://proxy.invalid")
     with patch("ytrix.info.YoutubeDL") as factory, patch("ytrix.info.time.sleep") as sleep:
         download = factory.return_value.__enter__.return_value.download
         download.side_effect = TimeoutError("timeout")
