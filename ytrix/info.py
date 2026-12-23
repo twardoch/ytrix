@@ -85,7 +85,7 @@ def get_proxy_url() -> str | None:
     """Build rotating proxy URL from environment variables.
 
     Expects these env vars for Webshare rotating proxies:
-        WEBSHARE_PROXY_USER: Username (e.g., "pfpjkhmy-rotate")
+        WEBSHARE_PROXY_USER: Username (e.g., "your-username-rotate")
         WEBSHARE_PROXY_PASS: Password
         WEBSHARE_DOMAIN_NAME: Proxy host (e.g., "p.webshare.io")
         WEBSHARE_PROXY_PORT: Port (e.g., "80")

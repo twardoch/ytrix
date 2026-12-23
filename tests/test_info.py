@@ -981,7 +981,7 @@ class TestGetProxyUrl:
         with patch.dict(
             "os.environ",
             {
-                "WEBSHARE_PROXY_USER": "pfpjkhmy-rotate",
+                "WEBSHARE_PROXY_USER": "your-username-rotate",
                 "WEBSHARE_PROXY_PASS": "vmnuvzojwpr8",
                 "WEBSHARE_DOMAIN_NAME": "p.webshare.io",
                 "WEBSHARE_PROXY_PORT": "80",
@@ -991,7 +991,7 @@ class TestGetProxyUrl:
             from ytrix.info import get_proxy_url
 
             result = get_proxy_url()
-            assert result == "http://pfpjkhmy-rotate:vmnuvzojwpr8@p.webshare.io:80"
+            assert result == "http://your-username-rotate:vmnuvzojwpr8@p.webshare.io:80"
 
     def test_proxy_included_in_ytdlp_opts_when_configured(self) -> None:
         """Proxy is added to yt-dlp options when configured."""
