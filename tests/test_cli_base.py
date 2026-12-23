@@ -7,6 +7,8 @@ from unittest.mock import patch
 import pytest
 
 from ytrix.__main__ import YtrixCLI, _bind_boolean_flags, main
+from ytrix.cli.base import read_playlist_lines
+from ytrix.config import Config, ProjectConfig
 
 
 class TestCLIEntryPoint:
@@ -209,3 +211,19 @@ def test_reminder_once_per_version(isolated_home, capsys):
     YtrixCLI()
     assert "Multi-Project ToS Reminder" in capsys.readouterr().out
     assert marker.read_text() == __version__
+
+
+def test_single_projects_entry_uses_its_own_credentials(monkeypatch):
+    """One [[projects]] entry without [oauth] must not take the legacy path."""
+    config = Config(
+        channel_id="UC1", projects=[ProjectConfig(name="only", client_id="i", client_secret="s")]
+    )
+    client = object()
+    monkeypatch.setattr("ytrix.projects.ProjectManager.get_client", lambda _self: client)
+    assert YtrixCLI()._get_youtube_client(config) is client
+
+
+def test_playlist_file_ignores_indented_comments(tmp_path):
+    path = tmp_path / "list.txt"
+    path.write_text("# note\n    # indented note\n\n  PLa  \nPLb\n")
+    assert read_playlist_lines(path) == ["PLa", "PLb"]

@@ -12,8 +12,12 @@ from ytrix.logging import logger
 from ytrix.models import Playlist, extract_playlist_id
 
 
-def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> None:
-    """Apply edits in order so reordering sees the updated membership."""
+def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> list[str]:
+    """Apply edits in order so reordering sees the updated membership.
+
+    Returns:
+        IDs of videos that could not be added.
+    """
     # Apply metadata changes
     if any(k in changes for k in ("title", "description", "privacy")):
         api.update_playlist(
@@ -34,6 +38,7 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> No
                 logger.debug("Removed video {}", vid_id)
 
     # Handle video additions
+    failed = []
     if "videos_added" in changes:
         for vid_id in changes["videos_added"]:
             try:
@@ -41,12 +46,14 @@ def _apply_changes(client: Any, new_pl: Playlist, changes: dict[str, Any]) -> No
                 logger.debug("Added video {}", vid_id)
             except Exception as e:
                 logger.warning("Failed to add video {}: {}", vid_id, e)
+                failed.append(vid_id)
 
     # Handle reordering (after adds/removes)
     if "videos_reordered" in changes and new_pl.videos:
         new_order = [v.id for v in new_pl.videos]
         api.reorder_playlist_videos(client, new_pl.id, new_order)
         logger.debug("Reordered playlist videos")
+    return failed
 
 
 class YamlSyncCLI(BaseCLI):
@@ -155,8 +162,12 @@ class YamlSyncCLI(BaseCLI):
                     results.append(result)
                     continue
 
-                _apply_changes(client, new_pl, changes)
-                result["applied"] = True
+                failed = _apply_changes(client, new_pl, changes)
+                result["applied"] = not failed
+                if failed:
+                    result["videos_failed"] = failed
+                    if not self._json:
+                        console.print(f"[yellow]Could not add: {', '.join(failed)}[/yellow]")
                 results.append(result)
 
             except Exception as e:

@@ -198,3 +198,21 @@ class TestDiffPlaylists:
         diff = diff_playlists(old, new)
         assert "videos_reordered" in diff
         assert diff["videos_reordered"] is True
+
+
+class TestMetadataOnlyYaml:
+    """`mlists2yaml` without --details omits videos; importing that must keep them."""
+
+    CURRENT = Playlist(
+        id="PL1", title="Old", videos=[Video(id="a", title="A", channel="C", position=0)]
+    )
+
+    def test_missing_videos_key_leaves_videos_alone(self) -> None:
+        exported = playlists_to_yaml([self.CURRENT], include_videos=False)
+        edited = yaml_to_playlists(exported.replace("Old", "New"))[0]
+        assert diff_playlists(self.CURRENT, edited) == {"title": {"old": "Old", "new": "New"}}
+
+    @pytest.mark.parametrize("videos", ["[]", ""])
+    def test_explicitly_empty_videos_removes_them(self, videos: str) -> None:
+        edited = yaml_to_playlists(f"playlists:\n- id: PL1\n  title: Old\n  videos: {videos}\n")[0]
+        assert diff_playlists(self.CURRENT, edited) == {"videos_removed": ["a"]}

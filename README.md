@@ -197,6 +197,8 @@ ytrix yaml2mlists my_playlists.yaml --dry-run  # Preview changes
 ytrix yaml2mlists my_playlists.yaml            # Apply changes
 ```
 
+If a playlist has no `videos` key, only its title, description and privacy are updated. If it has one, the playlist is made to match that list, so videos missing from it are removed.
+
 ### Export single playlist to YAML
 
 ```bash

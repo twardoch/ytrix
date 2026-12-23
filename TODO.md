@@ -4,7 +4,7 @@ Details in [PLAN.md](PLAN.md). Finished work is in [CHANGELOG.md](CHANGELOG.md).
 
 ## Batch reliability
 
-- [ ] Keep `plists2mlists --dry-run` from overwriting the journal of an interrupted batch
+- [ ] Warn before a new `plists2mlists` batch replaces an unfinished journal
 
 ## Quota use
 

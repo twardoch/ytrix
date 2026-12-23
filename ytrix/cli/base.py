@@ -17,8 +17,8 @@ console = Console()
 
 def read_playlist_lines(path: Path) -> list[str]:
     """Read playlist IDs or URLs, ignoring blank lines and comments."""
-    lines = path.read_text().strip().split("\n")
-    entries = [line.strip() for line in lines if line.strip() and not line.startswith("#")]
+    lines = [line.strip() for line in path.read_text().splitlines()]
+    entries = [line for line in lines if line and not line.startswith("#")]
     if not entries:
         raise ValueError("No playlist URLs found in file")
     return entries
@@ -129,8 +129,8 @@ class BaseCLI:
 
         If --project was specified, selects that project.
         If --quota-group was specified, selects from that group.
-        If multi-project config exists, uses ProjectManager for automatic rotation.
-        Falls back to legacy single-project mode only if no multi-project config.
+        If [[projects]] are configured, uses ProjectManager (rotates if there are several).
+        Falls back to the legacy [oauth] section only if there are none.
         """
         manager = get_project_manager(config)
         self._manager = manager  # Store for quota rotation in batch operations
@@ -144,10 +144,10 @@ class BaseCLI:
             manager.select_context(quota_group=self._quota_group)
             return manager.get_client()
 
-        # Use ProjectManager for multi-project configs (enables auto-rotation)
-        if config.is_multi_project:
+        # Any [[projects]] entry, even a single one, has its credentials there and not in [oauth]
+        if config.projects:
             logger.debug(
-                "Using ProjectManager for multi-project config (project: {})",
+                "Using ProjectManager (project: {})",
                 manager.current_project.name,
             )
             return manager.get_client()

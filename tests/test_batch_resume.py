@@ -141,3 +141,16 @@ def test_api_usage_is_persisted_for_the_active_project(isolated_home, capsys):
     cli.projects()
     used = {p["name"]: p["quota_used"] for p in json.loads(capsys.readouterr().out)["projects"]}
     assert used == {"p0": 0, "p1": 51}
+
+
+def test_dry_run_keeps_the_journal_of_an_interrupted_batch(youtube, isolated_home):
+    path = write_config(isolated_home, 1)
+    youtube.errors[3] = make_http_error(403, "quotaExceeded")
+    YtrixCLI(json_output=True).plists2mlists(path)
+    before = journal.get_journal_path().read_text()
+
+    YtrixCLI(json_output=True).plists2mlists(path, dry_run=True)
+    assert journal.get_journal_path().read_text() == before
+
+    YtrixCLI(json_output=True).plists2mlists(path, resume=True)
+    assert youtube.playlists == ALL_VIDEOS

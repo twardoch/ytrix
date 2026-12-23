@@ -1060,7 +1060,7 @@ class TestExtractVideoInfoSafe:
             video_id, result, error = info._extract_video_info_safe("test123")
             assert video_id == "test123"
             assert result is mock_video
-            assert error is None
+            assert error == ""
 
     def test_returns_error_on_failure(self) -> None:
         """Returns (video_id, None, error) on failure."""
@@ -1329,3 +1329,13 @@ def test_video_proxy_and_retry_exhaustion(tmp_path, monkeypatch):
         download.side_effect = None
         assert info.download_video("vid", tmp_path / "movie")
         assert "proxy" not in factory.call_args.args[0]
+
+
+def test_parallel_extraction_reports_failures_without_a_message():
+    """An exception with an empty message still counts as a failure."""
+    from ytrix.info import extract_videos_parallel
+
+    with patch("ytrix.info.extract_video_info", side_effect=TimeoutError()):
+        results, failures = extract_videos_parallel(["a"], max_workers=2)
+    assert results == {}
+    assert failures == [("a", "TimeoutError()")]

@@ -11,11 +11,11 @@ Scope: copy, split, merge and edit YouTube playlists from the command line, read
 
 ## Next
 
-### 1. Dry run without side effects
+### 1. Protect unfinished batches
 
-`plists2mlists --dry-run` writes its preview to `journal.json`, so it replaces the journal of an interrupted batch, which then cannot be resumed. Build the preview in memory. Likewise, warn before a new batch replaces an unfinished one.
+Starting a new `plists2mlists` batch without `--resume` silently replaces the journal of an interrupted one. Detect pending tasks and ask for `--resume` or an explicit restart.
 
-Test: interrupt a batch, run a dry run, resume, and assert the original playlist is completed.
+Test: interrupt a batch, start another without `--resume`, and assert the first journal survives.
 
 ### 2. Fewer reads
 

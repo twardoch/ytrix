@@ -527,17 +527,17 @@ def extract_video_info(video_id: str, max_retries: int = 5) -> VideoInfo:
     )
 
 
-def _extract_video_info_safe(video_id: str) -> tuple[str, VideoInfo | None, str | None]:
+def _extract_video_info_safe(video_id: str) -> tuple[str, VideoInfo | None, str]:
     """Thread-safe wrapper for extract_video_info.
 
     Returns:
-        Tuple of (video_id, VideoInfo or None, error message or None)
+        Tuple of (video_id, VideoInfo or None, error message, empty on success)
     """
     try:
         video_info = extract_video_info(video_id)
-        return (video_id, video_info, None)
+        return (video_id, video_info, "")
     except Exception as e:
-        return (video_id, None, str(e))
+        return (video_id, None, str(e) or repr(e))
 
 
 def extract_videos_parallel(
@@ -587,9 +587,9 @@ def extract_videos_parallel(
             if progress_callback:
                 progress_callback(completed, total, video_id)
 
-            if video_info:
+            if video_info is not None:
                 results[video_id] = video_info
-            elif error:
+            else:
                 failures.append((video_id, error))
                 if _is_rate_limit_error(Exception(error)):
                     logger.warning("[{}] Rate limit, continuing with other videos", video_id)

@@ -6,10 +6,16 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **Data loss:** `yaml2mlists` no longer removes every video when the YAML lists no videos. That is what `mlists2yaml` writes without `--details`, so editing a title that way emptied the playlist. An explicit `videos: []` still empties it.
+- A config with a single `[[projects]]` entry and no `[oauth]` section can authenticate.
 - Global flags before a command work: `ytrix --json-output ls` used to print help, because Fire read `ls` as the value of the flag. The same applied to `--verbose` and `--quiet`.
 - `--json-output` prints exactly one JSON document to stdout. Results were printed twice, and `gcp_clone` and `projects_add` mixed in human-readable text.
 - `plists2mlists` no longer creates a second playlist when an interrupted copy is resumed. The new playlist is journalled before videos are added, and only missing videos are added afterwards.
 - `plists2mlists` finishes the interrupted playlist right after switching projects, instead of leaving it for `--resume`.
+- `plists2mlists --dry-run` no longer replaces the journal of an interrupted batch.
+- `yaml2mlists` reports videos it could not add (`videos_failed`) instead of claiming the edit was applied.
+- `gcp_clone` and `gcp_init` report only the services, accounts and billing links that really succeeded.
+- Indented comments in playlist files are ignored, and parallel extraction reports every failed video.
 - `plists2mlists --resume` picks up a playlist that was being copied when the process was killed.
 - `projects` and `quota_status --all-projects` show real usage. API calls were never counted per project; list calls and position updates were not counted at all.
 - `ytrix --json-output config` masks client secrets.

@@ -47,6 +47,9 @@ def diff_playlists(old: Playlist, new: Playlist) -> dict[str, Any]:
     if old.privacy != new.privacy:
         changes["privacy"] = {"old": old.privacy, "new": new.privacy}
 
+    if not new.videos_specified:
+        return changes
+
     # Video changes
     old_ids = [v.id for v in old.videos]
     new_ids = [v.id for v in new.videos]

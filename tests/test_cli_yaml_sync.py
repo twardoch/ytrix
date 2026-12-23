@@ -464,3 +464,27 @@ def test_export_missing_playlist_does_not_write_file(youtube, tmp_path) -> None:
     with pytest.raises(ValueError, match="Playlist not found: PLmissing"):
         YtrixCLI().mlist2yaml("PLmissing", str(path))
     assert not path.exists()
+
+
+@pytest.mark.parametrize("as_json", [False, True])
+def test_import_reports_videos_that_could_not_be_added(
+    youtube, sample_playlist_data, tmp_path, capsys, as_json
+) -> None:
+    path = tmp_path / "edits.yaml"
+    path.write_text("""playlists:
+- id: PL123abc
+  title: Sample Playlist
+  description: A sample playlist for testing
+  videos:
+  - {id: bad, title: Bad, channel: C, position: 0}
+""")
+    youtube.playlists().list().execute.return_value = {"items": [sample_playlist_data]}
+    with patch("ytrix.api.add_video_to_playlist", side_effect=ValueError("rejected")):
+        YtrixCLI(json_output=as_json).yaml2mlists(str(path))
+    out = capsys.readouterr().out
+    if as_json:
+        playlist = json.loads(out)["playlists"][0]
+        assert playlist["applied"] is False
+        assert playlist["videos_failed"] == ["bad"]
+    else:
+        assert "Could not add: bad" in out

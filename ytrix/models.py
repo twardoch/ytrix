@@ -61,6 +61,8 @@ class Playlist:
     description: str = ""
     privacy: str = "public"  # public, unlisted, private
     videos: list[Video] = field(default_factory=list)
+    # False for metadata-only YAML, where a missing list must not read as "remove everything"
+    videos_specified: bool = field(default=True, repr=False, compare=False)
 
     def to_dict(self, include_videos: bool = True) -> dict[str, Any]:
         """Convert to a dictionary for YAML serialization.
@@ -80,19 +82,20 @@ class Playlist:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Playlist":
-        """Reconstruct a Video from a YAML dictionary.
+        """Reconstruct a Playlist from a YAML dictionary.
 
-        Fills missing fields with empty strings to prevent NoneType crashes later.
+        Fills missing fields with defaults, and remembers whether videos were listed at all.
         """
         videos = []
         if "videos" in data:
-            videos = [Video.from_dict(v, i) for i, v in enumerate(data["videos"])]
+            videos = [Video.from_dict(v, i) for i, v in enumerate(data["videos"] or [])]
         return cls(
             id=data["id"],
             title=data["title"],
             description=data.get("description", ""),
             privacy=data.get("privacy", "public"),
             videos=videos,
+            videos_specified="videos" in data,
         )
 
 

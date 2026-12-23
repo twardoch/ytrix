@@ -288,39 +288,32 @@ class ProjectManager:
         logger.warning("Project '{}' quota exhausted", state.name)
         self._save_state()
 
-    def handle_quota_exhausted(self, project_name: str | None = None) -> bool:
+    def handle_quota_exhausted(self) -> bool:
         """Handle quota exhaustion by switching to another project in same quota_group.
 
         ToS Compliance: Only switches within the same quota_group to avoid
         circumventing quota limits across unrelated projects (forbidden by
         Google's ToS Section III.D.1.c).
 
-        Args:
-            project_name: Name of exhausted project (defaults to current).
-
         Returns:
             True if switch succeeded (another project available in same group).
             False if all projects in the group are exhausted.
         """
-        if project_name is None:
-            project_name = self.current_project.name
-
+        exhausted = self.current_project
         self.mark_exhausted()
 
         # Clear cached client/credentials
         self._client = None
         self._credentials = None
 
-        # Get current project's quota_group
-        current_project = self.config.get_project(project_name)
-        quota_group = current_project.quota_group
+        quota_group = exhausted.quota_group
 
         # Find candidates in same quota_group
         candidates = self.config.get_projects_by_quota_group(quota_group)
         available = [
             c
             for c in candidates
-            if c.name != project_name and not self.get_state(c.name).is_exhausted
+            if c.name != exhausted.name and not self.get_state(c.name).is_exhausted
         ]
 
         if not available:

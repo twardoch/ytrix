@@ -1,7 +1,6 @@
 """Google Cloud project commands."""
 # this_file: ytrix/cli/gcp.py
 
-import contextlib
 from typing import Any
 
 from ytrix import gcptrix
@@ -109,7 +108,9 @@ class GcpCLI(BaseCLI):
         )
         console.print("\n[yellow]Manual steps required:[/yellow]")
         console.print("  - Create OAuth credentials in the new project")
-        console.print("  - Add new project to ~/.ytrix/config.toml [[projects]] section")
+        console.print(
+            "  - Add new project to ~/.ytrix/config.toml [[projects]] section", markup=False
+        )
         console.print("  - Run 'ytrix projects_auth <name>' to authenticate")
 
         return None
@@ -149,10 +150,14 @@ class GcpCLI(BaseCLI):
             services = gcptrix.get_enabled_services(source_project, dry_run)
             if services and not dry_run:
                 self._gcp_message(f"  Enabling {len(services)} services...")
+                enabled = 0
                 for svc in services:
-                    with contextlib.suppress(gcptrix.GcloudError):
+                    try:
                         gcptrix.enable_service(new_project_id, svc, dry_run)
-                self._gcp_message("  [green]Services enabled[/green]")
+                        enabled += 1
+                    except gcptrix.GcloudError as e:
+                        self._gcp_message(f"[yellow]Warning: Could not enable {svc}: {e}[/yellow]")
+                self._gcp_message(f"  Enabled {enabled} of {len(services)} services")
         except gcptrix.GcloudError as e:
             self._gcp_message(f"[yellow]Warning: Could not enable services: {e}[/yellow]")
 
@@ -161,15 +166,21 @@ class GcpCLI(BaseCLI):
             try:
                 custom_sas = gcptrix.get_custom_service_accounts(source_project, dry_run)
                 if custom_sas and not dry_run:
+                    created = 0
                     for sa in custom_sas:
                         email = sa.get("email", "")
                         account_id = email.split("@")[0]
                         display_name = sa.get("displayName", account_id)
-                        with contextlib.suppress(gcptrix.GcloudError):
+                        try:
                             gcptrix.create_service_account(
                                 new_project_id, account_id, display_name, dry_run
                             )
-                    self._gcp_message(f"  Created {len(custom_sas)} service accounts")
+                            created += 1
+                        except gcptrix.GcloudError as e:
+                            self._gcp_message(
+                                f"[yellow]Warning: Could not create {account_id}: {e}[/yellow]"
+                            )
+                    self._gcp_message(f"  Created {created} of {len(custom_sas)} service accounts")
             except gcptrix.GcloudError as e:
                 self._gcp_message(f"[yellow]Warning: Could not clone SAs: {e}[/yellow]")
 
@@ -331,9 +342,11 @@ class GcpCLI(BaseCLI):
             return self._fail(str(e), prefix="Failed to create project: ")
 
         # Link billing if provided
+        billing_linked = False
         if billing_account:
             try:
                 gcptrix.link_billing(project_id, billing_account, dry_run)
+                billing_linked = not dry_run
                 if not dry_run:
                     self._gcp_message(f"  Linked billing account: {billing_account}")
             except gcptrix.GcloudError as e:
@@ -353,7 +366,7 @@ class GcpCLI(BaseCLI):
                     "success": True,
                     "project_id": project_id,
                     "dry_run": dry_run,
-                    "billing_linked": billing_account is not None,
+                    "billing_linked": billing_linked,
                 }
             )
 

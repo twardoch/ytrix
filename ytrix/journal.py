@@ -90,6 +90,7 @@ class Journal:
     batch_id: str
     created_at: str
     tasks: list[Task] = field(default_factory=list)
+    preview: bool = False  # Previews stay in memory, so they never replace a resumable journal
 
     def to_dict(self) -> dict[str, Any]:
         """Convert the task into a dictionary for JSON storage."""
@@ -131,7 +132,9 @@ def load_journal() -> Journal | None:
 
 
 def save_journal(journal: Journal) -> None:
-    """Save journal to disk."""
+    """Save journal to disk, unless it is only a preview."""
+    if journal.preview:
+        return
     path = get_journal_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     with open(path, "w") as f:
@@ -148,11 +151,12 @@ def clear_journal() -> None:
         logger.debug("Cleared journal")
 
 
-def create_journal(source_playlists: list[tuple[str, str]]) -> Journal:
+def create_journal(source_playlists: list[tuple[str, str]], preview: bool = False) -> Journal:
     """Create a new journal for batch operations.
 
     Args:
         source_playlists: List of (playlist_id, title) tuples
+        preview: Keep the journal in memory only
     """
     now = datetime.now().isoformat()
     batch_id = f"batch_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
@@ -164,7 +168,7 @@ def create_journal(source_playlists: list[tuple[str, str]]) -> Journal:
         )
         for pid, title in source_playlists
     ]
-    journal = Journal(batch_id=batch_id, created_at=now, tasks=tasks)
+    journal = Journal(batch_id=batch_id, created_at=now, tasks=tasks, preview=preview)
     save_journal(journal)
     return journal
 

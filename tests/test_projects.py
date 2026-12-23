@@ -902,7 +902,7 @@ def test_explicit_quota_exhaustion_excludes_unused_quota():
     )
     manager = ProjectManager(config)
     manager.record_quota(125)
-    assert manager.handle_quota_exhausted("first")
+    assert manager.handle_quota_exhausted()
     assert manager.current_project.name == "next"
     summary = manager.total_available_quota("default")
     assert summary["total_used"] == 125

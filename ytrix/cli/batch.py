@@ -150,7 +150,7 @@ class BatchCLI(BaseCLI):
         """
         config = load_config()
 
-        journal, source_playlists = self._prepare_batch(config, Path(file_path), resume)
+        journal, source_playlists = self._prepare_batch(config, Path(file_path), resume, dry_run)
         pending_tasks = get_pending_tasks(journal)
         estimate = self._batch_quota(config, pending_tasks, source_playlists)
 
@@ -196,7 +196,7 @@ class BatchCLI(BaseCLI):
         return None
 
     def _prepare_batch(
-        self, config: Config, path: Path, resume: bool
+        self, config: Config, path: Path, resume: bool, dry_run: bool
     ) -> tuple[Journal, list[Playlist]]:
         journal = load_journal() if resume else None
         if journal:
@@ -241,7 +241,7 @@ class BatchCLI(BaseCLI):
         if not source_playlists:
             raise ValueError("No valid playlists found")
 
-        journal = create_journal([(p.id, p.title) for p in source_playlists])
+        journal = create_journal([(p.id, p.title) for p in source_playlists], preview=dry_run)
         if not self._json:
             console.print("[blue]Loading target channel playlists for deduplication...[/blue]")
         targets = load_target_playlists_with_videos(config.channel_id)

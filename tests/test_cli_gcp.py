@@ -390,3 +390,38 @@ def test_clone_continues_after_individual_resource_failures(gcloud):
         "worker",
         "second",
     ]
+
+
+def test_clone_reports_what_really_succeeded(gcloud, capsys):
+    """Failed services and accounts are named and not counted as done."""
+
+    def run(command, **_kwargs):
+        text = " ".join(command)
+        if "services enable" in text or "service-accounts create" in text:
+            raise DENIED
+        for part, answer in {
+            "get-value account": "user@example.org",
+            "projects list": [],
+            "json(labels)": {},
+            "billing projects describe": {},
+            "services list": SERVICES,
+            "service-accounts list": ACCOUNTS,
+            "projects describe": INFO,
+        }.items():
+            if part in text:
+                return reply(answer)
+        return reply()
+
+    gcloud.side_effect = run
+    YtrixCLI().gcp_clone("source", "copy")
+    output = capsys.readouterr().out
+    assert "Enabled 0 of 1 services" in output
+    assert "Created 0 of 1 service accounts" in output
+    assert "Could not enable youtube.googleapis.com" in output
+    assert "[[projects]]" in output
+
+
+def test_init_json_reports_failed_billing_link(gcloud, capsys):
+    gcloud.side_effect = [*AUTH, reply([]), reply(), DENIED, reply()]
+    YtrixCLI(json_output=True).gcp_init("target", billing_account="099")
+    assert json.loads(capsys.readouterr().out)["billing_linked"] is False
